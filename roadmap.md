@@ -41,3 +41,9 @@
 - [x] Limpar o valor manual ao sair de juros pendentes e iniciar pagamento personalizado; campo abre vazio com "0,00" só como placeholder.
 - [x] Selecionar o conteúdo ao tocar num valor já preenchido; manter foco, texto digitado, colagem e centavos em pt-BR; juros pendentes seguem opção padrão.
 - [x] 5 testes novos em `renewal-manual-payment-field.test.tsx` e 502 testes do projeto passaram; conferido logado com contrato simulado: vazio no abrir, digitação "20,50" sem perder foco, seleção ao tocar e substituição ao digitar; nenhuma operação registrada no banco.
+
+# Linha "Faltam R$ ..." na Rota do Dia
+
+- [x] Calcular o que falta para completar a parcela a partir de amount e paid_amount da própria parcela, sem passar do saldo do empréstimo.
+- [x] Mostrar a linha pequena abaixo do saldo somente com a parcela parcialmente paga; ocultar ao completar, ao não pagar ou com dados inválidos.
+- [x] 7 testes novos em `route-missing-installment.test.ts`; 515 testes do projeto passaram; conferido logado na Rota do Brandon: Danubia R$ 130,00 e Marco Aurélio R$ 70,00, ambos batendo com o banco, linha entre saldo e progresso, sem corte.

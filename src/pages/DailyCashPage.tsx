@@ -115,6 +115,29 @@ function canActOnRouteInstallment(inst: any): boolean {
     && Number(getInstLoan(inst)?.remaining_balance ?? 0) > 0.01;
 }
 
+/**
+ * Valor que falta para completar a parcela exibida no card da Rota.
+ *
+ * Fonte: campos numéricos da própria parcela (amount e paid_amount), lidos da
+ * mesma consulta que monta a lista. Retorna 0 — linha oculta — quando nada foi
+ * pago ainda, quando a parcela está completa ou quando os dados são inválidos.
+ * Nunca ultrapassa o saldo restante do empréstimo.
+ */
+export function installmentMissingAmount(inst: {
+  amount: unknown;
+  paid_amount: unknown;
+  loan_remaining_balance?: unknown;
+}): number {
+  const amount = toMoney(inst?.amount);
+  const paid = toMoney(inst?.paid_amount);
+  if (amount === null || paid === null || paid <= 0.004) return 0;
+  let missing = amount - paid;
+  if (!Number.isFinite(missing)) return 0;
+  const loanRemaining = toMoney(inst?.loan_remaining_balance ?? null);
+  if (loanRemaining !== null) missing = Math.min(missing, loanRemaining);
+  return missing > 0.01 ? Math.round(missing * 100) / 100 : 0;
+}
+
 const safeKey = (...parts: unknown[]) => parts.map(p => String(p ?? "null")).join("-");
 
 function parseLocalNoonDate(value: string | null | undefined): Date | null {
@@ -1429,6 +1452,11 @@ export default function DailyCashPage() {
       installmentCount: loan.installment_count,
     });
     const accumulatedPaid = progress.totalPaid;
+    const missingForInstallment = installmentMissingAmount({
+      amount: inst.amount,
+      paid_amount: inst.paid_amount,
+      loan_remaining_balance: remainingBalance,
+    });
 
     return (
       <div
@@ -1479,6 +1507,13 @@ export default function DailyCashPage() {
                 </Badge>
               )}
             </div>
+            {missingForInstallment > 0 && (
+              <div className="mt-0.5">
+                <span className="text-[11px] text-muted-foreground tabular-nums">
+                  Faltam {formatCurrency(missingForInstallment)} para completar a parcela
+                </span>
+              </div>
+            )}
             <div className="flex items-center justify-between gap-2 mt-0.5">
               <span className="min-w-0 text-[11px] text-muted-foreground tabular-nums">
                 {progress.progressFormatted} • Parcela: {formatCurrency(instAmount)} • Pago: {formatCurrency(accumulatedPaid)}
