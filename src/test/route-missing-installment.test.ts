@@ -59,3 +59,17 @@ describe("linha 'Faltam R$ ... para completar a parcela' na Rota do Dia", () => 
     expect(plain(formatCurrency(missing("110.00", "50.00", "390.00")))).toBe("R$ 60,00");
   });
 });
+
+describe("precisão em centavos", () => {
+  it("mostra R$ 0,01 restante em parcela de 100,00 com 99,99 pagos", () => {
+    expect(missing(100, 99.99, 500)).toBe(0.01);
+    expect(missing("100.00", "99.99", "500.00")).toBe(0.01);
+  });
+  it("estorno de pagamento parcial volta a ocultar ou recalcula a linha", () => {
+    expect(missing(100, 40, 500)).toBe(60);
+    expect(missing(100, 0, 500)).toBe(0);
+  });
+  it("limite pelo saldo também em centavos", () => {
+    expect(missing(100, 50, 0.01)).toBe(0.01);
+  });
+});

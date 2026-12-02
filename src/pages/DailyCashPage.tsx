@@ -130,12 +130,34 @@ export function installmentMissingAmount(inst: {
 }): number {
   const amount = toMoney(inst?.amount);
   const paid = toMoney(inst?.paid_amount);
-  if (amount === null || paid === null || paid <= 0.004) return 0;
-  let missing = amount - paid;
-  if (!Number.isFinite(missing)) return 0;
+  if (amount === null || paid === null) return 0;
+  const amountCents = Math.round(amount * 100);
+  const paidCents = Math.round(paid * 100);
+  if (!Number.isFinite(amountCents) || !Number.isFinite(paidCents) || paidCents <= 0) return 0;
+  let missingCents = amountCents - paidCents;
   const loanRemaining = toMoney(inst?.loan_remaining_balance ?? null);
-  if (loanRemaining !== null) missing = Math.min(missing, loanRemaining);
-  return missing > 0.01 ? Math.round(missing * 100) / 100 : 0;
+  if (loanRemaining !== null) missingCents = Math.min(missingCents, Math.round(loanRemaining * 100));
+  return missingCents >= 1 ? missingCents / 100 : 0;
+}
+
+export const PENALTY_PAGE_SIZE = 1000;
+
+/**
+ * Busca todas as páginas de uma consulta com ordenação estável. Qualquer erro
+ * interrompe a busca inteira (nunca devolve resultado parcial como completo).
+ */
+export async function fetchAllPages<T>(
+  fetchPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>,
+  pageSize = PENALTY_PAGE_SIZE,
+): Promise<T[]> {
+  const all: T[] = [];
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await fetchPage(from, from + pageSize - 1);
+    if (error) throw error;
+    const rows = data || [];
+    all.push(...rows);
+    if (rows.length < pageSize) return all;
+  }
 }
 
 const safeKey = (...parts: unknown[]) => parts.map(p => String(p ?? "null")).join("-");
@@ -829,14 +851,15 @@ export default function DailyCashPage() {
       }
 
       // Pending penalties (unpaid) for loans the user has scope on
-      const { data: penData } = await scopeRows(supabase
+      const penData = await fetchAllPages<any>((from, to) => scopeRows(supabase
         .from("penalties")
         .select("id, amount, loan_id, created_at, loans:loan_id(client_id, status, remaining_balance, clients:client_id(id, name))")
         .eq("paid", false)
         .is("cancelled_at", null)
         .lte("created_at", selectedDate + "T23:59:59")
         .order("created_at", { ascending: false })
-        .limit(100));
+        .order("id", { ascending: false })
+        .range(from, to)) as any);
       if (!isStale()) {
         setPendingPenalties(((penData as any[]) || [])
           .filter((p) => isLoanActive(p.loans || {}))
