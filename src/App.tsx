@@ -57,6 +57,8 @@ function WrappedRoute({ element }: { element: React.ReactNode }) {
   // Keep the existing reset behavior for every other route/query parameter.
   const params = new URLSearchParams(location.search);
   if (location.pathname === "/clients") params.delete("q");
+  // Consuming a loan action must not destroy the dialog it just opened.
+  if (/^\/loans\/[^/]+$/.test(location.pathname)) params.delete("action");
   const k = location.pathname + params.toString();
   return <PageErrorBoundary key={k}>{element}</PageErrorBoundary>;
 }

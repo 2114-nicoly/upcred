@@ -356,7 +356,10 @@ export default function DailyCashPage() {
   const selectedDate = operationalDate ?? today;
 
 
-  const [pendingFilter, setPendingFilter] = useState<PendingFilter>("all");
+  const initialFilter = searchParams.get("routeFilter");
+  const [pendingFilter, setPendingFilter] = useState<PendingFilter>(
+    initialFilter === "today" || initialFilter === "overdue" ? initialFilter : "all",
+  );
   const [pendingInstallments, setPendingInstallments] = useState<InstallmentWithLoan[]>([]);
   // Origem do fechamento do dia (manual ou automático pelo servidor).
   const [closeOrigin, setCloseOrigin] = useState<string | null>(null);
@@ -376,7 +379,7 @@ export default function DailyCashPage() {
   const [pendingPenalties, setPendingPenalties] = useState<Array<{ id: string; amount: number; loan_id: string; clientName: string; clientId: string; created_at: string }>>([]);
   const [rescheduledInstIds, setRescheduledInstIds] = useState<Set<string>>(new Set());
   const [totalPenaltyPaidToday, setTotalPenaltyPaidToday] = useState(0);
-  const [clientSearch, setClientSearch] = useState("");
+  const [clientSearch, setClientSearch] = useState(() => searchParams.get("routeSearch") ?? "");
   const [loading, setLoading] = useState(true);
   const [dailyCashStatus, setDailyCashStatus] = useState<string>("open");
 
@@ -1497,6 +1500,25 @@ export default function DailyCashPage() {
               </DropdownMenuItem>
               <DropdownMenuItem disabled={isClosed} onClick={() => { if (isClosed) return; navigate(`/clients/${clientId}/new-loan?renewFrom=${inst.loan_id}&date=${selectedDate}`); }} title={actionsBlockedTitle || undefined}>
                 <Plus className="mr-2 h-4 w-4" /> Renovar
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={isClosed || !canActOnRouteInstallment(inst)}
+                title={actionsBlockedTitle || undefined}
+                onClick={() => {
+                  if (isClosed || !canActOnRouteInstallment(inst)) return;
+                  const returnParams = new URLSearchParams(searchParams);
+                  returnParams.set("date", selectedDate);
+                  returnParams.set("routeFilter", pendingFilter);
+                  returnParams.set("routeSearch", clientSearch);
+                  const params = new URLSearchParams({
+                    action: "renegotiate",
+                    date: selectedDate,
+                    returnTo: `/?${returnParams.toString()}`,
+                  });
+                  navigate(`/loans/${inst.loan_id}?${params.toString()}`);
+                }}
+              >
+                <RefreshCw className="mr-2 h-4 w-4" /> Renegociar
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => navigate(`/loans/${inst.loan_id}`)}>
                 <Eye className="mr-2 h-4 w-4" /> Ver detalhes

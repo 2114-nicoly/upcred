@@ -1,8 +1,8 @@
 import { MoneyInput } from "@/components/MoneyInput";
 import { parseMoneyInput, formatMoneyInput } from "@/lib/money-input";
 import { reportFinancialError } from "@/lib/cash-guard";
-import { useEffect, useState, useMemo } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useEffect, useState, useMemo, useRef } from "react";
+import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -42,6 +42,7 @@ import { assertScopedCashOpen, CashScope } from "@/lib/loan-cash";
 import { useScopedActiveCash } from "@/hooks/useScopedActiveCash";
 import { INSTALLMENT_COLLECTIBLE_STATUSES, isInstallmentCollectibleStatus, isLoanActive } from "@/lib/status-constants";
 import { resolveInstallmentPaidDate, formatPaidDateLabel, PaidDateEvent } from "@/lib/installment-paid-date";
+import { useEffectiveScope } from "@/hooks/useEffectiveScope";
 
 
 type Loan = {
@@ -110,6 +111,12 @@ type PaymentHistoryEntry = {
 export default function LoanDetailPage() {
   const { loanId } = useParams();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { readOnly } = useEffectiveScope();
+  const actionConsumed = useRef(false);
+  const routeReturn = searchParams.get("returnTo");
+  const returnToRoute = routeReturn?.startsWith("/?") ? routeReturn : null;
+  const routeDate = returnToRoute ? searchParams.get("date") : null;
   const confirm = useConfirm();
   const [loan, setLoan] = useState<Loan | null>(null);
 
@@ -119,6 +126,7 @@ export default function LoanDetailPage() {
     : null;
   const scopedCash = useScopedActiveCash(loanScope);
   const opDate = scopedCash.cashDate ?? "";
+  const renegOperationDate = routeDate ?? opDate;
 
   useEffect(() => {
     setPayDate(scopedCash.cashDate ?? "");
@@ -659,7 +667,36 @@ export default function LoanDetailPage() {
     setRenegOpen(true);
   };
 
+  useEffect(() => {
+    if (searchParams.get("action") !== "renegotiate" || actionConsumed.current || loadingPage || !loan || loan.id !== loanId || !renegOperationDate) return;
+    actionConsumed.current = true;
+    const params = new URLSearchParams(searchParams);
+    params.delete("action");
+    setSearchParams(params, { replace: true });
+    if (readOnly) { toast.error("Modo visualização: ações bloqueadas."); return; }
+    if (!loanActive) { toast.error("Empréstimo inativo não pode ser renegociado."); return; }
+    let cancelled = false;
+    void assertScopedCashOpen(renegOperationDate, {
+      workerId: loan.worker_id ?? null, adminId: loan.admin_id ?? null,
+    }).then(() => {
+      if (!cancelled) openRenegotiate();
+    }).catch((err) => {
+      if (!cancelled) toast.error(err?.message || "Não há caixa aberto para registrar esta operação.");
+    });
+    // The action is consumed without remounting; its query change must not
+    // cancel the check. Only leaving this loan cancels the pending opening.
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadingPage, loan?.id, loanId, renegOperationDate]);
+
+  const closeRenegotiate = () => {
+    if (renegSubmitting) return;
+    setRenegOpen(false);
+    if (returnToRoute) navigate(returnToRoute, { replace: true });
+  };
+
   const handleRenegotiate = async () => {
+    if (returnToRoute && (readOnly || !loanActive)) { toast.error("Renegociação bloqueada para este empréstimo."); return; }
     if (renegInterestType === "fixed" && renegInterestValue.trim() && parseMoneyInput(renegInterestValue) === null) { toast.error("Valor de juros inválido"); return; }
     if (!loan || !renegCalc) { toast.error("Preencha as novas condições"); return; }
     if (renegBase <= 0.01) { toast.error("Empréstimo sem saldo devedor — não pode ser renegociado"); return; }
@@ -670,7 +707,7 @@ export default function LoanDetailPage() {
     setRenegSubmitting(true);
     try {
       // 0. Caixa do dia precisa estar aberto
-      await assertScopedCashOpen(opDate, { workerId: loan?.worker_id ?? null, adminId: loan?.admin_id ?? null });
+      await assertScopedCashOpen(renegOperationDate, { workerId: loan?.worker_id ?? null, adminId: loan?.admin_id ?? null });
 
       // 1. Snapshot + insert renegotiation row
       const { data: renegRow, error: renegErr } = await (supabase.from("loan_renegotiations" as any).insert({
@@ -721,7 +758,7 @@ export default function LoanDetailPage() {
         remaining_balance: renegCalc.totalAmount,
         installment_count: renegNumInstallments,
         payment_type: renegPaymentType,
-        loan_date: opDate,
+        loan_date: renegOperationDate,
         first_due_date: renegFirstDueDate || null,
         status: "open",
         is_cravo: loan.is_cravo,
@@ -752,7 +789,7 @@ export default function LoanDetailPage() {
 
       // 6. Daily event (sem movimento de caixa — renegociação não move dinheiro)
       await createDailyEvent({
-        cash_date: opDate,
+        cash_date: renegOperationDate,
         event_type: "renegociacao",
         client_id: loan.client_id,
         loan_id: newLoan.id,
@@ -774,7 +811,7 @@ export default function LoanDetailPage() {
       await recalculateCashBalanceForLoan(loan.id);
       toast.success(`Empréstimo renegociado! Novo plano: ${renegNumInstallments}x ${formatCurrency(renegCalc.installmentAmount)}`);
       setRenegOpen(false);
-      navigate(`/loans/${newLoan.id}`);
+      navigate(returnToRoute ?? `/loans/${newLoan.id}`, { replace: !!returnToRoute });
     } catch (err: any) {
       console.error("[renegotiate] failed", err);
       toast.error("Erro ao renegociar: " + (err?.message || "tente novamente"));
@@ -957,6 +994,11 @@ export default function LoanDetailPage() {
 
   return (
     <div className="mx-auto max-w-lg p-4">
+      {returnToRoute && (
+        <Button variant="ghost" size="sm" onClick={() => navigate(returnToRoute, { replace: true })} disabled={renegSubmitting}>
+          <ArrowLeft className="mr-1 h-4 w-4" /> Voltar à Rota do Dia
+        </Button>
+      )}
       {/* Action buttons */}
       <div className="mb-2 flex items-center justify-between">
         {loanActive && (
@@ -1475,7 +1517,7 @@ export default function LoanDetailPage() {
       </Dialog>
 
       {/* Renegotiation Dialog (3-step flow) */}
-      <Dialog open={renegOpen} onOpenChange={(o) => { if (!o && !renegSubmitting) setRenegOpen(false); }}>
+      <Dialog open={renegOpen} onOpenChange={(o) => { if (!o) closeRenegotiate(); }}>
         <DialogContent className="max-w-lg" onOpenAutoFocus={(e) => e.preventDefault()}>
           <DialogHeader>
             <DialogTitle>Renegociar Empréstimo — Passo {renegStep} de 3</DialogTitle>

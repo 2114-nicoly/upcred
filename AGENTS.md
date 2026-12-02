@@ -15,3 +15,5 @@
 - Quitação (`settleLoan`) usa `register_payment_tx` com origem "quitacao" — mesma atomicidade e metadata do pagamento normal.
 
 - Client search updates local input state immediately and persists `q` on blur; route identity excludes only `/clients`'s `q` parameter so URL persistence never remounts the search or its dialogs.
+
+- Route renegotiation shortcuts reuse LoanDetailPage's opener, carry the selected date and return filters, and consume the action without remounting the loan detail so the existing dialog stays open.

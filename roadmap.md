@@ -1,5 +1,9 @@
 # Pesquisa contínua
 
+# Atalho Renegociar na Rota
+- [x] Adicionar ao menu compartilhado de em dia/atrasados, abrir formulário existente uma vez e preservar data, filtros e caixa aberto.
+- [x] 24 testes passaram; os três passos e o retorno foram conferidos nos dois grupos, com contexto de trabalhador simulado na sessão autorizada e dados existentes; nenhuma operação financeira foi gravada.
+
 # Validação financeira da renovação
 - [x] Usar caixa corrente bloqueado + pagamento recebido − liberação; preservar consistência, escopo e caixa aberto.
 - [x] Conferir Brandon (R$ 2.630,00 coerentes com o ledger) e modal real com falta de R$ 70,00; 37 testes passaram, incluindo transação PostgreSQL descartável, atualização única, rollback, divergência, caixa fechado e tentativas duplicadas enfileiradas.
