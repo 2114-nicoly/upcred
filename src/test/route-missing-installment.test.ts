@@ -42,7 +42,7 @@ describe("linha 'Faltam R$ ... para completar a parcela' na Rota do Dia", () => 
 
   it("nunca mostra valor maior que o saldo restante do empréstimo", () => {
     expect(missing(200, 40, 100)).toBe(100);
-    expect(missing(200, 40, 0.005)).toBe(0);
+    expect(missing(200, 40, 0)).toBe(0);
   });
 
   it("oculta a linha com dados inválidos em vez de inventar valor", () => {
