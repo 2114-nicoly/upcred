@@ -195,6 +195,8 @@ export default function NewLoanPage() {
     let cancelled = false;
     setRenewInterest(null);
     setRenewPaymentChoice("interest");
+    // Valor manual sempre começa vazio: nada de pré-preencher com os juros.
+    setRenewPayState(createPaymentAmountState());
     const fetchRenewalLoan = async () => {
       const { data, error } = await supabase
         .from("loans")
@@ -206,8 +208,6 @@ export default function NewLoanPage() {
       setRenewInterest({ loanId: renewFromLoanId, amount: pendingInterest });
       if (pendingInterest === null) {
         setRenewPaymentChoice("custom");
-      } else {
-        setRenewPayState((previous) => ({ ...previous, mode: "manual", manualValue: formatMoneyInput(pendingInterest) }));
       }
       if (data) {
         setAmount(formatMoneyInput(Number(data.amount)));
@@ -422,7 +422,6 @@ export default function NewLoanPage() {
         setRenewInterest({ loanId: renewFromLoanId, amount: latestInterest });
         setRenewOldRemaining(Number(data?.remaining_balance));
         setRenewOldInstAmount(Number(data?.total_amount) / Math.max(1, Number(data?.installment_count) || 1));
-        setRenewPayState((previous) => ({ ...previous, mode: "manual", manualValue: formatMoneyInput(latestInterest) }));
         toast.info("O saldo do contrato mudou. Confira os valores atualizados e confirme novamente.");
         return;
       }
@@ -1135,7 +1134,6 @@ export default function NewLoanPage() {
                     onClick={() => {
                       if (pendingRenewInterest === null) return;
                       setRenewPaymentChoice("interest");
-                      setRenewPayState((previous) => ({ ...previous, mode: "manual", manualValue: formatMoneyInput(pendingRenewInterest) }));
                     }}
                   >
                     Pagar somente os juros pendentes — {pendingRenewInterest === null ? (renewInterest?.loanId === renewFromLoanId ? "Indisponível" : "Consultando…") : formatCurrency(pendingRenewInterest)}
@@ -1144,7 +1142,10 @@ export default function NewLoanPage() {
                     <p className="text-xs text-muted-foreground">Não foi possível determinar os juros pendentes com segurança.</p>
                   )}
                   <Button type="button" variant={renewPaymentChoice === "custom" ? "default" : "outline"} className="w-full" disabled={saving} aria-pressed={renewPaymentChoice === "custom"} onClick={() => {
-                    if (renewPaymentChoice !== "custom") setRenewPayState((previous) => ({ ...previous, mode: "quantity" }));
+                    // Pagamento personalizado: o campo de valor começa vazio.
+                    if (renewPaymentChoice !== "custom") {
+                      setRenewPayState((previous) => ({ ...previous, mode: "quantity", manualValue: "" }));
+                    }
                     setRenewPaymentChoice("custom");
                   }}>
                     Pagar parcela ou informar valor manual
@@ -1156,6 +1157,7 @@ export default function NewLoanPage() {
                   remainingBalance={renewOldRemaining}
                   state={renewPayState}
                   onChange={setRenewPayState}
+                  emptyManualField
                 />
                 ) : (
                   <div className="space-y-1">

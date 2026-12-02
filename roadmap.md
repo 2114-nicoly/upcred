@@ -31,3 +31,9 @@
 - [x] Botão lápis + "Editar" ao lado do nome em Admin (aba Equipe) e Super Admin (painel da empresa).
 - [x] Testes de abertura, preenchimento e salvamento sem sobrescrever observação não lida.
 - [x] Conferir logado no celular (360px) e desktop: botão visível, sem rolagem horizontal, modal abre.
+
+# Valor manual na renovação
+
+- [x] Limpar o valor manual ao sair de juros pendentes e iniciar pagamento personalizado; campo abre vazio com "0,00" só como placeholder.
+- [x] Selecionar o conteúdo ao tocar num valor já preenchido; manter foco, texto digitado, colagem e centavos em pt-BR; juros pendentes seguem opção padrão.
+- [x] 5 testes novos em `renewal-manual-payment-field.test.tsx` e 502 testes do projeto passaram; conferido logado com contrato simulado: vazio no abrir, digitação "20,50" sem perder foco, seleção ao tocar e substituição ao digitar; nenhuma operação registrada no banco.

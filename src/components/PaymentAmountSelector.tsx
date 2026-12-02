@@ -22,6 +22,12 @@ type Props = {
   state: PaymentAmountState;
   onChange: (next: PaymentAmountState) => void;
   disabled?: boolean;
+  /**
+   * Renovação: o campo manual começa vazio (placeholder "0,00"), o conteúdo já
+   * preenchido é selecionado ao tocar e o aviso de valor vazio só aparece depois
+   * que o operador digita algo.
+   */
+  emptyManualField?: boolean;
 };
 
 export default function PaymentAmountSelector({
@@ -30,11 +36,16 @@ export default function PaymentAmountSelector({
   state,
   onChange,
   disabled,
+  emptyManualField,
 }: Props) {
   const base = Number(installmentAmount || 0);
   const amount = computePaymentAmount(state, base);
   const { error } = validatePaymentAmount(state, base, remainingBalance);
   const manualInfo = describeManualAmount(amount, base);
+  // Campo manual ainda intocado não deve mostrar aviso de valor vazio.
+  const showError = emptyManualField && state.mode === "manual" && state.manualValue.trim() === ""
+    ? null
+    : error;
 
   const setQuantity = (qty: number) => {
     const q = Math.max(1, Math.floor(qty || 1));
@@ -114,9 +125,15 @@ export default function PaymentAmountSelector({
         <div className="space-y-2">
           <Label>Valor recebido</Label>
           <MoneyInput
-            placeholder="Ex.: 125,50"
+            placeholder={emptyManualField ? "0,00" : "Ex.: 125,50"}
             value={state.manualValue}
             disabled={disabled}
+            onFocus={emptyManualField ? (e) => {
+              const el = e.currentTarget;
+              if (el.value.trim() === "") return;
+              // Conteúdo selecionado: digitar por cima substitui o valor.
+              setTimeout(() => el.select(), 0);
+            } : undefined}
             onChange={(e) => setManual(e.target.value)}
           />
           {amount > 0 && (
@@ -143,7 +160,7 @@ export default function PaymentAmountSelector({
         />
       </div>
 
-      {error && <p className="text-xs text-destructive">{error}</p>}
+      {showError && <p className="text-xs text-destructive">{showError}</p>}
     </div>
   );
 }
