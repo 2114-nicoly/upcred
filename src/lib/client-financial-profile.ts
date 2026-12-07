@@ -1,0 +1,293 @@
+/**
+ * Perfil Financeiro do Cliente — cálculo centralizado, SOMENTE LEITURA.
+ *
+ * Regras (auditorias do Perfil Financeiro):
+ * - Valores em centavos inteiros; nada é gravado.
+ * - Eventos estornados (reversed_at) e eventos de estorno são ignorados:
+ *   todo estorno de pagamento é integral, então excluir o original basta.
+ * - Saldo absorvido em renovação/renegociação NÃO é recebimento nem capital
+ *   novo: capital adicional = dinheiro efetivamente liberado.
+ * - Pagamento de renovação: recebido = renew_paid_amount gravado; no formato
+ *   antigo, valor do pagamento − (principal do novo contrato − liberado).
+ * - Juros/capital recuperado: apropriação juros-primeiro por contrato. Em
+ *   renovação/renegociação, o novo contrato herda como capital apenas o
+ *   principal ainda pendente do anterior; juros pendentes rolados continuam
+ *   sendo juros. Descontos reduzem o capital recuperado.
+ * - Valor já pago antes da importação entra uma vez no total recebido, mas não
+ *   tem divisão juros/capital: esse contrato e seus sucessores ficam parciais.
+ * - Contratos cancelados não contam.
+ * - Multas = recebimento_multa não estornados; nunca entram nos juros.
+ * - Saldo devedor = soma de loans.remaining_balance dos contratos ativos.
+ */
+import { supabase } from "@/integrations/supabase/client";
+
+export type IndicatorStatus = "completo" | "parcial" | "indisponivel";
+export interface Indicator {
+  value: number | null;
+  status: IndicatorStatus;
+  notes: string[];
+}
+
+export interface ProfileLoan {
+  id: string;
+  client_id: string;
+  admin_id?: string | null;
+  amount: unknown;
+  total_amount: unknown;
+  remaining_balance: unknown;
+  status: string;
+  created_at: string;
+  renewed_from_loan_id?: string | null;
+  is_imported_ongoing?: boolean | null;
+  amount_already_paid?: unknown;
+}
+export interface ProfileEvent {
+  id: string;
+  event_type: string;
+  origin?: string | null;
+  client_id?: string | null;
+  loan_id?: string | null;
+  amount_in?: unknown;
+  amount_out?: unknown;
+  reversed_at?: string | null;
+  metadata?: Record<string, unknown> | null;
+  created_at?: string;
+}
+export interface ProfileRenegotiation {
+  original_loan_id: string;
+  new_loan_id: string | null;
+  released_to_client: unknown;
+}
+export interface ClientFinancialInput {
+  clientId: string;
+  loans: ProfileLoan[];
+  events: ProfileEvent[];
+  renegotiations: ProfileRenegotiation[];
+}
+export interface ClientFinancialProfile {
+  clientId: string;
+  capitalOriginal: Indicator;
+  capitalAdicional: Indicator;
+  capitalTotal: Indicator;
+  capitalRecuperado: Indicator;
+  jurosRecebidos: Indicator;
+  multasRecebidas: Indicator;
+  totalRecebido: Indicator;
+  saldoDevedor: Indicator;
+  percentualJuros: Indicator;
+}
+
+const ACTIVE = new Set(["open", "overdue"]);
+
+/** Converte para centavos; null quando inválido ou negativo. */
+export function toCents(v: unknown): number | null {
+  if (v === null || v === undefined || v === "") return null;
+  const n = typeof v === "number" ? v : Number(v);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return Math.round(n * 100);
+}
+const fromCents = (c: number) => c / 100;
+
+function make(value: number | null, partial: boolean, notes: Set<string>): Indicator {
+  if (value === null) return { value: null, status: "indisponivel", notes: [...notes] };
+  return { value: fromCents(value), status: partial ? "parcial" : "completo", notes: [...notes] };
+}
+
+export function computeClientFinancialProfile(input: ClientFinancialInput): ClientFinancialProfile {
+  const { clientId } = input;
+  // Isolamento: só contratos e eventos do próprio cliente.
+  const loans = input.loans
+    .filter((l) => l.client_id === clientId && l.status !== "cancelled")
+    .sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const loanById = new Map(loans.map((l) => [l.id, l]));
+  const events = input.events.filter(
+    (e) => !e.reversed_at && (e.client_id === clientId || (e.loan_id && loanById.has(e.loan_id))),
+  );
+  const eventById = new Map(events.map((e) => [e.id, e]));
+  const renegByNew = new Map(
+    input.renegotiations.filter((r) => r.new_loan_id).map((r) => [r.new_loan_id as string, r]),
+  );
+  const childOf = new Map<string, ProfileLoan>();
+  for (const l of loans) if (l.renewed_from_loan_id) childOf.set(l.renewed_from_loan_id, l);
+
+  const n = {
+    capOrig: new Set<string>(), capAdd: new Set<string>(), split: new Set<string>(),
+    received: new Set<string>(), penalty: new Set<string>(), balance: new Set<string>(),
+  };
+  let capOrig = 0, capAdd = 0, capAddUnknown = false;
+
+  // Dinheiro liberado em cada contrato sucessor (renovação/renegociação).
+  const releasedFor = (loan: ProfileLoan): number | null => {
+    const reneg = renegByNew.get(loan.id);
+    if (reneg) return toCents(reneg.released_to_client);
+    const ev = events.find(
+      (e) => e.event_type === "renovacao" &&
+        (e.metadata?.new_loan_id === loan.id || e.loan_id === loan.id),
+    ) ?? events.find((e) => e.event_type === "emprestimo_novo" && e.loan_id === loan.id);
+    return ev ? toCents(ev.amount_out) : null;
+  };
+
+  // ---- Capital
+  const released = new Map<string, number | null>();
+  for (const l of loans) {
+    const isSuccessor = !!l.renewed_from_loan_id || renegByNew.has(l.id);
+    if (!isSuccessor) {
+      const c = toCents(l.amount);
+      if (c === null) { capAddUnknown = true; n.capOrig.add("Contrato sem valor principal válido."); continue; }
+      capOrig += c;
+    } else {
+      const r = releasedFor(l);
+      released.set(l.id, r);
+      if (r === null) { capAddUnknown = true; n.capAdd.add("Renovação/renegociação sem valor liberado registrado."); }
+      else capAdd += r;
+    }
+  }
+
+  // ---- Recebimentos efetivos por contrato
+  const cashByLoan = new Map<string, number>();
+  let received = 0, receivedPartial = false, unlinked = 0;
+  for (const e of events) {
+    if (e.event_type !== "pagamento") continue;
+    if (!e.loan_id || !loanById.has(e.loan_id)) {
+      if (!e.loan_id) { unlinked++; receivedPartial = true; }
+      continue;
+    }
+    let cash: number | null;
+    if (e.origin === "renovacao") {
+      const child = childOf.get(e.loan_id);
+      const ren = eventById.get(String(e.metadata?.renewal_event_id ?? "")) ??
+        events.find((r) => r.event_type === "renovacao" && r.metadata?.renew_paid_amount !== undefined &&
+          (r.metadata?.old_loan_id === e.loan_id || (!!child && (r.loan_id === child.id || r.metadata?.new_loan_id === child.id))));
+      const paid = ren ? toCents(ren.metadata?.renew_paid_amount) : null;
+      if (paid !== null) cash = paid;
+      else {
+        const rel = child ? released.get(child.id) ?? releasedFor(child) : null;
+        const childAmt = child ? toCents(child.amount) : null;
+        const ain = toCents(e.amount_in);
+        cash = rel !== null && childAmt !== null && ain !== null ? ain - (childAmt - rel) : null;
+        if (cash !== null && cash < -1) cash = null;
+        if (cash !== null) cash = Math.max(0, cash);
+      }
+      if (cash === null) {
+        receivedPartial = true;
+        n.received.add("Renovação antiga sem divisão entre valor pago e absorvido.");
+        n.split.add("Renovação antiga sem divisão entre valor pago e absorvido.");
+        cashByLoan.set(e.loan_id, NaN);
+        continue;
+      }
+    } else {
+      cash = toCents(e.amount_in);
+      if (cash === null) { receivedPartial = true; continue; }
+    }
+    received += cash;
+    cashByLoan.set(e.loan_id, (cashByLoan.get(e.loan_id) ?? 0) + cash);
+  }
+  if (unlinked) n.received.add(`${unlinked} pagamento(s) sem contrato vinculado ficaram de fora.`);
+
+  // Valor pago antes da importação: entra uma vez, sem divisão juros/capital.
+  const prepaidLoans = new Set<string>();
+  for (const l of loans) {
+    const pre = l.is_imported_ongoing ? toCents(l.amount_already_paid) ?? 0 : 0;
+    if (pre > 0) {
+      received += pre;
+      prepaidLoans.add(l.id);
+      receivedPartial = true;
+      n.received.add("Inclui valor pago antes da importação (sem detalhamento).");
+      n.split.add("Valor pago antes da importação sem divisão entre juros e capital.");
+    }
+  }
+
+  // ---- Juros-primeiro com herança de principal pendente na cadeia
+  let interest = 0, capRec = 0, splitPartial = capAddUnknown;
+  const state = new Map<string, { ok: boolean; capBase: number; capRec: number }>();
+  for (const l of loans) {
+    const total = toCents(l.total_amount);
+    const amount = toCents(l.amount);
+    const parentId = l.renewed_from_loan_id ?? null;
+    let ok = total !== null && amount !== null && !prepaidLoans.has(l.id);
+    let capBase = amount ?? 0;
+    if (ok && (parentId || renegByNew.has(l.id))) {
+      const reneg = renegByNew.get(l.id);
+      const pState = state.get(reneg?.original_loan_id ?? parentId ?? "");
+      const rel = released.get(l.id) ?? null;
+      if (!pState || !pState.ok || rel === null) ok = false;
+      else {
+        const principalPending = Math.max(0, pState.capBase - pState.capRec);
+        const absorbed = Math.max(0, (amount as number) - rel);
+        capBase = rel + Math.min(absorbed, principalPending);
+      }
+    }
+    const cash = cashByLoan.get(l.id) ?? 0;
+    if (!ok || Number.isNaN(cash) || capBase > (total as number)) {
+      state.set(l.id, { ok: false, capBase: 0, capRec: 0 });
+      splitPartial = true;
+      continue;
+    }
+    const interestBase = (total as number) - capBase;
+    const i = Math.min(cash, interestBase);
+    const c = Math.min(cash - i, capBase);
+    interest += i; capRec += c;
+    state.set(l.id, { ok: true, capBase, capRec: c });
+  }
+  if (splitPartial && !n.split.size) n.split.add("Contrato(s) sem base suficiente para separar juros e capital.");
+
+  // ---- Multas
+  let penalties = 0;
+  for (const e of events) {
+    if (e.event_type !== "recebimento_multa") continue;
+    const c = toCents(e.amount_in);
+    if (c !== null) penalties += c;
+  }
+  n.penalty.add("Somente multas recebidas registradas no histórico atual.");
+
+  // ---- Saldo devedor
+  let balance = 0;
+  for (const l of loans) if (ACTIVE.has(l.status)) balance += toCents(l.remaining_balance) ?? 0;
+
+  const capTotal = capOrig + capAdd;
+  const pctPartial = splitPartial;
+  const pct = capTotal > 0 ? Math.round((interest / capTotal) * 10000) / 100 : null;
+  const pctInd: Indicator = pct === null
+    ? { value: null, status: "indisponivel", notes: ["Sem capital emprestado."] }
+    : { value: pct, status: pctPartial ? "parcial" : "completo", notes: [...n.split] };
+
+  return {
+    clientId,
+    capitalOriginal: make(capOrig, n.capOrig.size > 0, n.capOrig),
+    capitalAdicional: make(capAdd, capAddUnknown, n.capAdd),
+    capitalTotal: make(capTotal, capAddUnknown || n.capOrig.size > 0, new Set([...n.capOrig, ...n.capAdd])),
+    capitalRecuperado: make(capRec, splitPartial, n.split),
+    jurosRecebidos: make(interest, splitPartial, n.split),
+    multasRecebidas: make(penalties, true, n.penalty),
+    totalRecebido: make(received + penalties, receivedPartial, n.received),
+    saldoDevedor: make(balance, false, n.balance),
+    percentualJuros: pctInd,
+  };
+}
+
+async function fetchAll<T>(build: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>): Promise<T[]> {
+  const out: T[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await build(from, from + 999);
+    if (error) throw error;
+    out.push(...(data ?? []));
+    if (!data || data.length < 1000) return out;
+  }
+}
+
+/** Busca (somente leitura, sob as permissões do usuário) e calcula o perfil. */
+export async function fetchClientFinancialProfile(clientId: string): Promise<ClientFinancialProfile> {
+  const loans = await fetchAll<ProfileLoan>((a, b) => supabase.from("loans")
+    .select("id,client_id,admin_id,amount,total_amount,remaining_balance,status,created_at,renewed_from_loan_id,is_imported_ongoing,amount_already_paid")
+    .eq("client_id", clientId).order("created_at").order("id").range(a, b) as any);
+  const ids = loans.map((l) => l.id);
+  const events = await fetchAll<ProfileEvent>((a, b) => supabase.from("daily_events")
+    .select("id,event_type,origin,client_id,loan_id,amount_in,amount_out,reversed_at,metadata,created_at")
+    .eq("client_id", clientId)
+    .in("event_type", ["pagamento", "recebimento_multa", "renovacao", "emprestimo_novo"])
+    .order("created_at").order("id").range(a, b) as any);
+  const renegotiations = ids.length ? await fetchAll<ProfileRenegotiation>((a, b) => supabase.from("loan_renegotiations")
+    .select("original_loan_id,new_loan_id,released_to_client")
+    .in("original_loan_id", ids).order("created_at").order("id").range(a, b) as any) : [];
+  return computeClientFinancialProfile({ clientId, loans, events, renegotiations });
+}
