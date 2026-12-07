@@ -43,7 +43,7 @@ import { isInstallmentCollectibleStatus, isLoanActive } from "@/lib/status-const
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   CalendarDays, CheckCircle, XCircle, DollarSign, AlertTriangle,
-  Plus, ChevronLeft, ChevronRight, Clock, Lock, LockOpen, MoreVertical, Eye, History, Filter, ChevronDown, RefreshCw, Loader2, Search, CalendarClock
+  Plus, ChevronLeft, ChevronRight, Clock, Lock, LockOpen, MoreVertical, Eye, History, Filter, ChevronDown, RefreshCw, Loader2, Search, CalendarClock, BarChart3
 } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -109,6 +109,8 @@ function getInstClientId(inst: any): string | null {
 function isValidRouteInstallment(inst: any): boolean {
   return !!(inst && inst.loan_id && getInstLoan(inst) && getInstClientId(inst));
 }
+const ROUTE_SCROLL_KEY = "upcred:route-scroll";
+
 function canActOnRouteInstallment(inst: any): boolean {
   return isValidRouteInstallment(inst)
     && isInstallmentCollectibleStatus(inst.status)
@@ -426,6 +428,19 @@ export default function DailyCashPage() {
   const [totalPenaltyPaidToday, setTotalPenaltyPaidToday] = useState(0);
   const [clientSearch, setClientSearch] = useState(() => searchParams.get("routeSearch") ?? "");
   const [loading, setLoading] = useState(true);
+  // Restaura a rolagem ao voltar do Perfil financeiro aberto pela Rota.
+  useEffect(() => {
+    if (loading) return;
+    const saved = sessionStorage.getItem(ROUTE_SCROLL_KEY);
+    if (saved === null) return;
+    sessionStorage.removeItem(ROUTE_SCROLL_KEY);
+    const y = Number(saved);
+    if (Number.isFinite(y)) requestAnimationFrame(() => {
+      window.scrollTo(0, y);
+      const main = document.querySelector("main");
+      if (main) main.scrollTop = y;
+    });
+  }, [loading]);
   const [dailyCashStatus, setDailyCashStatus] = useState<string>("open");
 
   const [payDialogId, setPayDialogId] = useState<string | null>(null);
@@ -1577,6 +1592,21 @@ export default function DailyCashPage() {
                 }}
               >
                 <RefreshCw className="mr-2 h-4 w-4" /> Renegociar
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={!clientId}
+                onClick={() => {
+                  if (!clientId) return;
+                  const returnParams = new URLSearchParams(searchParams);
+                  returnParams.set("date", selectedDate);
+                  returnParams.set("routeFilter", pendingFilter);
+                  returnParams.set("routeSearch", clientSearch);
+                  sessionStorage.setItem(ROUTE_SCROLL_KEY, String(window.scrollY || document.querySelector("main")?.scrollTop || 0));
+                  setSearchParams(returnParams, { replace: true });
+                  navigate(`/clients/${clientId}/financial-profile`);
+                }}
+              >
+                <BarChart3 className="mr-2 h-4 w-4" /> Perfil financeiro
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => navigate(`/loans/${inst.loan_id}`)}>
                 <Eye className="mr-2 h-4 w-4" /> Ver detalhes

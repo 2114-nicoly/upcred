@@ -23,10 +23,12 @@ describe("Página Perfil Financeiro", () => {
     const p = computeClientFinancialProfile({ clientId: "c", renegotiations: [], events: [pay("a", 300)],
       loans: [{ ...base, id: "L1", amount: 100, total_amount: 400, is_imported_ongoing: true, amount_already_paid: 50 }] });
     render(<FinancialProfileView profile={p} />);
-    expect(screen.getByTestId("m-percentualJuros").textContent).not.toMatch(/^\d/);
+    expect(screen.getByTestId("m-percentualJuros").textContent).toBe("Percentual inconclusivo");
+    expect(p.jurosRecebidos.status).toBe("parcial");
+    expect(screen.getByTestId("m-totalRecebido").textContent).toContain("*");
     expect(screen.queryByTestId("exceed")).toBeNull();
     const empty = computeClientFinancialProfile({ clientId: "c", loans: [], events: [], renegotiations: [] });
     render(<FinancialProfileView profile={empty} />);
-    expect(screen.getAllByTestId("m-percentualJuros")[1].textContent).toBe("Indisponível");
+    expect(screen.getAllByTestId("m-percentualJuros")[1].textContent).toBe("Percentual inconclusivo");
   });
 });

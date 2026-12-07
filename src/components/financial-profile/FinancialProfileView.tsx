@@ -15,10 +15,16 @@ export function displayIndicator(ind: Indicator, kind: "money" | "percent" = "mo
   const txt = kind === "percent"
     ? `${ind.value.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`
     : formatCurrency(ind.value);
-  return ind.status === "parcial" ? (kind === "percent" ? `pelo menos ${txt}` : `${txt}*`) : txt;
+  return ind.status === "parcial" ? `${txt}*` : txt;
 }
 
-function Metric({ label, ind, kind = "money", testId }: { label: string; ind: Indicator; kind?: "money" | "percent"; testId: string }) {
+/** Percentual só é conclusivo quando capital, juros e o próprio percentual estão completos. */
+export function displayPercent(p: ClientFinancialProfile): string {
+  const ok = [p.capitalTotal, p.jurosRecebidos, p.percentualJuros].every((i) => i.status === "completo" && i.value !== null);
+  return ok ? displayIndicator(p.percentualJuros, "percent") : "Percentual inconclusivo";
+}
+
+function Metric({ label, ind, kind = "money", testId, text }: { label: string; ind: Indicator; kind?: "money" | "percent"; testId: string; text?: string }) {
   const s = STATUS[ind.status];
   return (
     <Card>
@@ -27,7 +33,7 @@ function Metric({ label, ind, kind = "money", testId }: { label: string; ind: In
           <p className="text-[11px] leading-tight text-muted-foreground">{label}</p>
           <Badge variant="outline" className={`px-1.5 py-0 text-[10px] ${s.cls}`}>{s.label}</Badge>
         </div>
-        <p data-testid={testId} className="mt-1 text-base font-semibold tabular-nums">{displayIndicator(ind, kind)}</p>
+        <p data-testid={testId} className="mt-1 text-base font-semibold tabular-nums">{text ?? displayIndicator(ind, kind)}</p>
         {ind.status !== "completo" && ind.notes.length > 0 && (
           <p className="mt-0.5 text-[10px] leading-tight text-muted-foreground">{ind.notes[0]}</p>
         )}
@@ -54,7 +60,7 @@ export default function FinancialProfileView({ profile: p }: { profile: ClientFi
         <Metric label="Multas recebidas" ind={p.multasRecebidas} testId="m-multasRecebidas" />
         <Metric label="Total recebido" ind={p.totalRecebido} testId="m-totalRecebido" />
         <Metric label="Saldo devedor atual" ind={p.saldoDevedor} testId="m-saldoDevedor" />
-        <Metric label="Juros sobre o capital" ind={p.percentualJuros} kind="percent" testId="m-percentualJuros" />
+        <Metric label="Juros sobre o capital" ind={p.percentualJuros} kind="percent" testId="m-percentualJuros" text={displayPercent(p)} />
       </div>
 
       <Card>
