@@ -11,6 +11,7 @@ import DailyCashPage from "@/pages/DailyCashPage";
 import DailyCashHistoryPage from "@/pages/DailyCashHistoryPage";
 import ClientsPage from "@/pages/ClientsPage";
 import ClientDetailPage from "@/pages/ClientDetailPage";
+import ClientFinancialProfilePage from "@/pages/ClientFinancialProfilePage";
 import NewLoanPage from "@/pages/NewLoanPage";
 import LoanDetailPage from "@/pages/LoanDetailPage";
 import PaymentHistoryPage from "@/pages/PaymentHistoryPage";
@@ -155,6 +156,7 @@ function AppRoutes() {
                 <Route path="/daily-cash-history" element={<WrappedRoute element={<DailyCashHistoryPage />} />} />
                 <Route path="/clients" element={<WrappedRoute element={<ClientsPage />} />} />
                 <Route path="/clients/:clientId" element={<WrappedRoute element={<ClientDetailPage />} />} />
+                <Route path="/clients/:clientId/financial-profile" element={<WrappedRoute element={<ClientFinancialProfilePage />} />} />
                 <Route path="/clients/:clientId/new-loan" element={<WrappedRoute element={<NewLoanPage />} />} />
                 <Route path="/loans/:loanId" element={<WrappedRoute element={<LoanDetailPage />} />} />
                 <Route path="/loans/:loanId/unpaid" element={<WrappedRoute element={<UnpaidInstallmentsPage />} />} />

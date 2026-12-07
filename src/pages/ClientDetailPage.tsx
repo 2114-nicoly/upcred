@@ -19,7 +19,7 @@ import { format } from "date-fns";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
 import TransferClientDialog from "@/components/TransferClientDialog";
-import { ArrowRightLeft } from "lucide-react";
+import { ArrowRightLeft, BarChart3 } from "lucide-react";
 import ClientForm, { ClientFormValues, emptyClientForm, validateClientForm } from "@/components/ClientForm";
 import ClientAttachments from "@/components/ClientAttachments";
 import ClientHistory from "@/components/ClientHistory";
@@ -209,6 +209,9 @@ export default function ClientDetailPage() {
         <div className="flex flex-col gap-1">
           <Button size="sm" variant="outline" onClick={openEdit}>
             <Pencil className="mr-1 h-3 w-3" /> Editar
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => navigate(`/clients/${clientId}/financial-profile`)}>
+            <BarChart3 className="mr-1 h-3 w-3" /> Perfil financeiro
           </Button>
           {isAdmin && (
             <Button size="sm" variant="outline" onClick={() => setTransferOpen(true)}>
