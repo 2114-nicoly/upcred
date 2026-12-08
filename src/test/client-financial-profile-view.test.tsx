@@ -3,6 +3,7 @@ import { render, screen } from "@testing-library/react";
 import FinancialProfileView from "@/components/financial-profile/FinancialProfileView";
 import { computeClientFinancialProfile } from "@/lib/client-financial-profile";
 import { formatCurrency } from "@/lib/loan-utils";
+import { resolveInterestComparison } from "@/components/financial-profile/interest-comparison";
 
 const base = { client_id: "c", created_at: "2026-01-01", status: "paid", remaining_balance: 0 };
 const pay = (id: string, v: number, extra: any = {}) => ({ id, event_type: "pagamento", origin: "rota", client_id: "c", loan_id: "L1", amount_in: v, ...extra });
@@ -26,7 +27,8 @@ describe("Página Perfil Financeiro", () => {
     expect(screen.getByTestId("m-percentualJuros").textContent).toBe("No mínimo 250,00%"); // 350 recebidos − 100 de principal: 250 de juros comprovados;
     expect(p.jurosRecebidos.status).toBe("parcial");
     expect(screen.getByTestId("m-totalRecebido").textContent).toContain("*");
-    expect(screen.queryByTestId("exceed")).toBeNull();
+    expect(resolveInterestComparison(p)?.excess).toBe(150);
+    expect(resolveInterestComparison(p)?.minimum).toBe(true);
     const empty = computeClientFinancialProfile({ clientId: "c", loans: [], events: [], renegotiations: [] });
     render(<FinancialProfileView profile={empty} />);
     expect(screen.getAllByTestId("m-percentualJuros")[1].textContent).toBe("Percentual inconclusivo");

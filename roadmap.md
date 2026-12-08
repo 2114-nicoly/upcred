@@ -1,8 +1,9 @@
 # Pesquisa contínua
 
 # Comparação acumulada de juros
-- [ ] Ajustar barras proporcionais e interpretação de excessos exatos ou mínimos comprovados, sem mudar cálculos.
-- [ ] Conferir casos exatos, mínimos, inconclusivos e período selecionado.
+- [x] Ajustar barras proporcionais e interpretação de excessos exatos ou mínimos comprovados, sem mudar fórmulas.
+- [x] 25 testes passaram; apresentação conferida com dados de teste em 360, 573 e 1280px, incluindo período sem recebimentos e acumulado preservado.
+- [ ] Conferir a troca de período/ciclo no perfil real: acesso autorizado indisponível nesta solicitação; nenhum registro alterado.
 
 # Destaques de Contratos
 - [x] Destacar a data do primeiro empréstimo e os cinco indicadores, incluindo quitados, sem alterar cálculos.

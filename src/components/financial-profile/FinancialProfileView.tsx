@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Info } from "lucide-react";
+import { resolveInterestComparison } from "./interest-comparison";
 
 const STATUS: Record<Indicator["status"], { label: string; cls: string }> = {
   completo: { label: "Completo", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" },
@@ -100,19 +101,15 @@ function Metric({ label, explanation, context, interpretation, ind, kind = "mone
   return layout === "card" ? <Card><CardContent className="p-3">{content}</CardContent></Card> : content;
 }
 
-export default function FinancialProfileView({ profile: p, periodLabel, scopeLabel = "histórico" }: { profile: ClientFinancialProfile; periodLabel?: string; scopeLabel?: string }) {
+export default function FinancialProfileView({ profile: p, accumulatedProfile, periodLabel, scopeLabel = "histórico" }: { profile: ClientFinancialProfile; accumulatedProfile?: ClientFinancialProfile; periodLabel?: string; scopeLabel?: string }) {
   const sfx = periodLabel ? " (no período)" : "";
-  const cap = p.capitalTotal, jur = p.jurosRecebidos;
-  const known = cap.value !== null && jur.value !== null;
-  const bothComplete = known && cap.status === "completo" && jur.status === "completo";
-  const max = known ? Math.max(cap.value ?? 0, jur.value ?? 0, 0.01) : 1;
-  const exceed = bothComplete && cap.value !== null && jur.value !== null && jur.value > cap.value ? Math.round((jur.value - cap.value) * 100) / 100 : 0;
+  const comparison = accumulatedProfile ? resolveInterestComparison(accumulatedProfile) : periodLabel ? null : resolveInterestComparison(p);
   const scope = scopeLabel === "ciclo" ? "do ciclo selecionado" : "de todo o histórico deste cliente";
   const moneyContext = periodLabel ? `Considera somente os valores de ${periodLabel}, dentro ${scope}, usando também os registros anteriores para identificar cada valor.` : `Considera os registros ${scope}.`;
   const accumulatedContext = `É acumulado ${scope}, mesmo quando você escolhe um período. Não é calculado apenas com os valores do período.`;
   const perHundred = interestPerHundred(p, !!periodLabel);
   const interpretation = perHundred
-    ? `A cada R$ 100 emprestados, você recebeu ${perHundred.minimum ? "no mínimo " : ""}${formatCurrency(perHundred.value)} em juros.${periodLabel || scopeLabel === "ciclo" ? ` Esse valor considera o acumulado ${scope}.` : ""} Não é lucro líquido: despesas não foram descontadas.`
+    ? `A cada R$ 100 emprestados, você recebeu ${perHundred.minimum ? "no mínimo " : ""}${formatCurrency(perHundred.value)} em juros.${periodLabel || scopeLabel === "ciclo" ? ` Esse valor considera o acumulado ${scope}.` : ""}`
     : undefined;
 
   return (
@@ -133,29 +130,31 @@ export default function FinancialProfileView({ profile: p, periodLabel, scopeLab
         <Metric layout="plain" label={`Juros recebidos sobre o total emprestado (acumulado do ${scopeLabel})`} explanation="Compara os juros já recebidos com todo o dinheiro emprestado. Por exemplo: R$ 200 de juros recebidos sobre R$ 1.000 emprestados são 20%, ou R$ 20 de juros a cada R$ 100 emprestados. Pode passar de 100%. Não representa lucro líquido, pois não desconta despesas." context={accumulatedContext} interpretation={interpretation} ind={p.percentualJuros} kind="percent" testId="m-percentualJuros" text={displayPercent(p, !!periodLabel)} />
 
         <div className="space-y-2">
-          <p className="text-xs font-semibold">Total emprestado × juros já recebidos{sfx}</p>
-          {!known ? (
+          <p className="text-xs font-semibold">Total emprestado × juros já recebidos (acumulado)</p>
+          <p className="text-[11px] text-muted-foreground">Considera o acumulado {scope}, não apenas o período selecionado.</p>
+          {!comparison ? (
             <p className="text-xs text-muted-foreground">Comparação indisponível: faltam dados no histórico.</p>
           ) : (
             <>
-              {[{ l: "Total emprestado", v: cap.value ?? 0, c: "bg-primary" }, { l: "Juros já recebidos", v: jur.value ?? 0, c: "bg-emerald-500" }].map((r) => (
+              {[{ l: "Total emprestado", v: comparison.capital, width: comparison.capitalWidth, c: "bg-primary", minimum: false }, { l: "Juros já recebidos", v: comparison.interest, width: comparison.interestWidth, c: "bg-success", minimum: comparison.minimum }].map((r) => (
                 <div key={r.l}>
-                  <div className="flex justify-between text-[11px]"><span>{r.l}</span><span className="tabular-nums">{formatCurrency(r.v)}</span></div>
+                  <div className="flex flex-wrap justify-between gap-x-2 text-[11px]"><span>{r.l}</span><span className="tabular-nums">{r.minimum ? "No mínimo " : ""}{formatCurrency(r.v)}</span></div>
                   <div className="h-2.5 overflow-hidden rounded-full bg-muted">
-                    <div className={`h-full rounded-full ${r.c}`} style={{ width: `${Math.min(100, (r.v / max) * 100)}%` }} />
+                    <div className={`h-full rounded-full ${r.c}`} style={{ width: `${r.width}%` }} />
                   </div>
                 </div>
               ))}
-              {exceed > 0 && !periodLabel && (
-                <p data-testid="exceed" className="rounded-md bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-700">
-                  Os juros já recebidos superaram o total emprestado em {formatCurrency(exceed)}. Isso não representa lucro líquido.
+              {comparison.excess > 0 && (
+                <p data-testid="exceed" className="border-l-2 border-success pl-2 text-xs font-medium text-foreground">
+                  Os juros já recebidos superaram o total emprestado em {comparison.minimum ? "no mínimo " : ""}{formatCurrency(comparison.excess)}.
                 </p>
               )}
-              {!bothComplete && (
-                <p className="text-[11px] text-amber-700">Dados parciais: a comparação não é conclusiva.</p>
+              {comparison.minimum && (
+                <p className="text-[11px] text-muted-foreground">A barra de juros mostra somente o mínimo comprovado; o valor real pode ser maior.{comparison.excess === 0 ? " Esse mínimo não comprova que os juros superaram o total emprestado." : ""}</p>
               )}
             </>
           )}
+          <p className="text-[11px] leading-snug text-muted-foreground">Juros recebidos não significam lucro líquido: despesas não foram descontadas. Também não significam que o dinheiro emprestado foi recuperado ou que a dívida está quitada.</p>
         </div>
       </section>
 

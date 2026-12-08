@@ -61,6 +61,8 @@ export default function ClientFinancialProfilePage() {
   const blocked = customInvalid;
   const profile = useMemo(() => (blocked ? { isError: false, data: undefined } : derived((d) => buildClientFinancialProfile(d, loanIds, period))),
     [data.data, data.isError, cycle?.rootId, periodKey, blocked]);
+  const accumulatedProfile = useMemo(() => period && !blocked && data.data ? buildClientFinancialProfile(data.data, loanIds) : undefined,
+    [data.data, cycle?.rootId, !!period, blocked]);
   const payments = useMemo(() => (blocked ? { isError: false, data: undefined } : derived((d) => buildClientPaymentProfile(d, loanIds, period))),
     [data.data, data.isError, cycle?.rootId, periodKey, blocked]);
   const coverage = useMemo(() => (data.data ? computeDataCoverage(data.data, loanIds) : undefined), [data.data, cycle?.rootId]);
@@ -130,7 +132,7 @@ export default function ClientFinancialProfilePage() {
             <TabsTrigger value="contratos">Contratos</TabsTrigger>
           </TabsList>
           <TabsContent value="resumo">
-            <FinancialProfileView profile={profile.data} periodLabel={periodLabel} scopeLabel={cycle ? "ciclo" : "histórico"} />
+            <FinancialProfileView profile={profile.data} accumulatedProfile={accumulatedProfile} periodLabel={periodLabel} scopeLabel={cycle ? "ciclo" : "histórico"} />
           </TabsContent>
           <TabsContent value="pagamentos">
             {payments.isError ? (
