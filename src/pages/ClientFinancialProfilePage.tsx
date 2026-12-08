@@ -139,8 +139,7 @@ export default function ClientFinancialProfilePage() {
               <Card><CardContent className="p-4 text-sm text-muted-foreground">Calculando…</CardContent></Card>
             ) : (
               <>
-                {periodLabel && <p className="mb-2 text-[11px] text-muted-foreground">Parcelas com vencimento de {periodLabel}, com a situação {period!.to < today ? `em ${fmt(period!.to)}` : "atual"}.</p>}
-                <PaymentProfileView profile={payments.data} />
+                <PaymentProfileView profile={payments.data} periodLabel={periodLabel} historicalDate={period && period.to < today ? fmt(period.to) : undefined} />
               </>
             )}
           </TabsContent>

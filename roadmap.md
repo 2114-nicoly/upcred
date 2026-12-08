@@ -1,5 +1,10 @@
 # Pesquisa contínua
 
+# Apresentação de Pagamentos no Perfil
+- [x] Destacar pontualidade e atrasos, reunir demais indicadores em linhas e preservar valores/avisos.
+- [x] Incluir explicações e identificar situação atual ou final do período, sem mudar filtros ou cálculos.
+- [x] 11 testes passaram; sete explicações e valores conferidos em 360, 576 e 1280px; período passado mostrou a situação em 30/09/2026.
+
 # Visual móvel do Resumo
 - [x] Destacar quatro cards, posicionar juros/comparação abaixo e reunir os outros indicadores em linhas.
 - [x] Remover etiquetas Completo, mantendo avisos e todas as explicações.
