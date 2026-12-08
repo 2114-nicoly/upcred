@@ -15,6 +15,20 @@
       "when": 1795583709746,
       "tag": "0001_restrict_settings_reads",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796711674642,
+      "tag": "0002_profile_zero_infrastructure",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796711769755,
+      "tag": "0003_profile_zero_access_and_evidence",
+      "breakpoints": true
     }
   ]
 }

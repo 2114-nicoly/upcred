@@ -503,6 +503,112 @@ export type Database = {
         }
         Relationships: []
       }
+      client_profile_zero_activations: {
+        Row: {
+          activated_at: string
+          activated_by: string
+          admin_id: string
+          boundary_snapshot: string
+          contract_count: number
+          financial_date: string
+          financial_timezone: string
+          id: string
+          source_frontier: NonNullable<Json>
+          version: number
+        }
+        ComputedFields: never
+        Insert: {
+          activated_at: string
+          activated_by: string
+          admin_id: string
+          boundary_snapshot: string
+          contract_count: number
+          financial_date: string
+          financial_timezone: string
+          id?: string
+          source_frontier: NonNullable<Json>
+          version?: number
+        }
+        Update: {
+          activated_at?: string
+          activated_by?: string
+          admin_id?: string
+          boundary_snapshot?: string
+          contract_count?: number
+          financial_date?: string
+          financial_timezone?: string
+          id?: string
+          source_frontier?: NonNullable<Json>
+          version?: number
+        }
+        Relationships: []
+      }
+      client_profile_zero_contracts: {
+        Row: {
+          activated_at: string
+          activation_id: string
+          admin_id: string
+          client_id: string
+          contractual_amount: number
+          contractual_total: number
+          evidence_notes: NonNullable<Json>
+          evidence_status: string
+          financial_date: string
+          id: string
+          initial_balance: number
+          initial_condition: NonNullable<Json>
+          initial_status: string
+          loan_id: string
+          source_frontier: NonNullable<Json>
+          worker_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          activated_at: string
+          activation_id: string
+          admin_id: string
+          client_id: string
+          contractual_amount: number
+          contractual_total: number
+          evidence_notes: NonNullable<Json>
+          evidence_status: string
+          financial_date: string
+          id?: string
+          initial_balance: number
+          initial_condition: NonNullable<Json>
+          initial_status: string
+          loan_id: string
+          source_frontier: NonNullable<Json>
+          worker_id: string
+        }
+        Update: {
+          activated_at?: string
+          activation_id?: string
+          admin_id?: string
+          client_id?: string
+          contractual_amount?: number
+          contractual_total?: number
+          evidence_notes?: NonNullable<Json>
+          evidence_status?: string
+          financial_date?: string
+          id?: string
+          initial_balance?: number
+          initial_condition?: NonNullable<Json>
+          initial_status?: string
+          loan_id?: string
+          source_frontier?: NonNullable<Json>
+          worker_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "client_profile_zero_contracts_activation_id_admin_id_fkey"
+            columns: ["activation_id", "admin_id"]
+            isOneToOne: false
+            referencedRelation: "client_profile_zero_activations"
+            referencedColumns: ["id", "admin_id"]
+          },
+        ]
+      }
       client_transfers: {
         Row: {
           client_id: string
@@ -2197,6 +2303,14 @@ export type Database = {
           cash_date: string
         }[]
       }
+      activate_client_profile_zero: {
+        Args: {
+          p_admin_id: string
+          p_confirmation: string
+          p_timezone?: string
+        }
+        Returns: Json
+      }
       admin_assign_client_codes: {
         Args: Record<PropertyKey, never>
         Returns: number
@@ -2493,6 +2607,7 @@ export type Database = {
         Args: { p_cash_date: string; p_worker_id?: string }
         Returns: string
       }
+      profile_zero_json_money: { Args: { v: Json }; Returns: number }
       reconcile_legacy_open_cash: { Args: { p_limit?: number }; Returns: Json }
       redact_old_credentials_log: {
         Args: Record<PropertyKey, never>

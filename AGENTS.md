@@ -2,6 +2,8 @@
 
 ## Regras
 
+- Profile zero infrastructure is analytical-only: freeze source identities under a write barrier, never timestamps alone; activation is explicit and immutable, with no operational writers or UI integration.
+
 - Renewal affordability uses the locked current cash balance plus actual renewal receipts minus released cash; defer movement synchronization until the transaction is complete and skip redundant balance writes so historical daily balances never decide affordability.
 
 - Renewal interest-only previews stay local to NewLoanPage and use the existing interest-first allocation from loan totals and remaining balance; imported loans with conflicting accounting bases show unavailable rather than guessing, while renew_loan_tx remains the only writer.
