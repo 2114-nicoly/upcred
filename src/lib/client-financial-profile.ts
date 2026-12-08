@@ -478,7 +478,8 @@ function buildZeroFinancialProfile(data: ClientProfileData, loanIds?: string[], 
     // The same end-date reversal validity governs BOTH cumulative bases.
     const bases = new Map(z.snapshots.map(s => [s.loan_id, zeroInitialState(s, data.events, validityEnd)]));
     const raw = profileEventsAt(z.events, validityEnd).filter(e => !cut || zeroDay(e.cash_date) <= cut);
-    const included = z.loans.filter(l => !cut || (cut >= z.activation.financial_date && (z.initial.has(l.id) || zeroDay(l.loan_date ?? l.created_at) <= cut)));
+    // Frozen contracts are always tracked; retroactive post-zero receipts count in their own financial dates.
+    const included = z.loans.filter(l => !cut || z.initial.has(l.id) || zeroDay(l.loan_date ?? l.created_at) <= cut);
     const ids = new Set(included.map(l => l.id));
     const normalizedEvents = raw.filter(e => !e.loan_id || ids.has(e.loan_id)).map(e => e.event_type === "pagamento" ?
       { ...e, origin: "marco_zero", amount_in: (() => { const c = zeroCash(e, raw); return c === null ? null : c / 100; })() } : e);
@@ -488,7 +489,7 @@ function buildZeroFinancialProfile(data: ClientProfileData, loanIds?: string[], 
       const b = bases.get(s.loan_id);
       return { ...l, amount: b?.principal, total_amount: b?.base.remaining_balance,
         renewed_from_loan_id: null, is_imported_ongoing: false, amount_already_paid: 0,
-        loan_date: z.activation.financial_date };
+        loan_date: raw.filter(e => e.loan_id === l.id).reduce((d, e) => validZeroDay(zeroDay(e.cash_date)) && zeroDay(e.cash_date) < d ? zeroDay(e.cash_date) : d, z.activation.financial_date) };
     });
     const result = computeClientFinancialProfile({ clientId: data.clientId, loans: synthetic, events: normalizedEvents,
       renegotiations: z.renegotiations.filter(r => ids.has(r.original_loan_id) && (!r.new_loan_id || ids.has(r.new_loan_id))) }, { reconstructImported: false });
@@ -521,7 +522,7 @@ function buildZeroFinancialProfile(data: ClientProfileData, loanIds?: string[], 
     // Post-zero penalty receipts have complete event coverage, unlike legacy full-history inference.
     result.multasRecebidas = { ...result.multasRecebidas, status: "completo", notes: [] };
     const initialNotes = [...bases.values()].flatMap(b => b.notes);
-    if (includeBaseline && initialNotes.length) for (const key of ["capitalRecuperado", "jurosRecebidos", "totalRecebido"] as const)
+    if (includeBaseline && initialNotes.length) for (const key of ["capitalRecuperado", "jurosRecebidos"] as const)
       result[key] = { value: null, status: "indisponivel", notes: initialNotes };
     return result;
   };
@@ -544,10 +545,12 @@ function buildZeroFinancialProfile(data: ClientProfileData, loanIds?: string[], 
   }
   const missingCash = z.events.some(e => e.event_type === "pagamento" && zeroCash(e, z.events) === null);
   const unlinked = z.events.filter(e => e.event_type === "pagamento" && !e.loan_id).length;
-  const notes = [...z.notes, ...(missingCash ? ["Operação sem dinheiro recebido comprovado; absorção não foi contada."] : []), ...(unlinked ? ["Recebimentos sem contrato não foram atribuídos ao ciclo."] : [])];
+  const blocked = z.blocked.has("*") || z.loans.some(l => z.blocked.has(l.id));
+  const notes = [...(blocked ? z.notes : []), ...(missingCash ? ["Operação sem dinheiro recebido comprovado; absorção não foi contada."] : []), ...(unlinked ? ["Recebimentos sem contrato não foram atribuídos ao ciclo."] : [])];
   if (notes.length) for (const key of ["capitalRecuperado", "jurosRecebidos", "totalRecebido", "percentualJuros"] as const) {
     out[key] = { ...out[key], status: out[key].value === null ? "indisponivel" : "parcial", notes: [...out[key].notes, ...notes] };
   }
+  if (!blocked && z.notes.length) out.totalRecebido = { ...out.totalRecebido, notes: [...out.totalRecebido.notes, ...z.notes] };
   return { ...out, unlinkedPayments: unlinked };
 }
 

@@ -21,7 +21,7 @@ import { profileEventsAt, profileToday } from "@/lib/profile-event-time";
 import { resolveInstallmentPaidDate } from "@/lib/installment-paid-date";
 import type { IndicatorStatus } from "@/lib/client-financial-profile";
 import { computeBehavioralPunctuality, type BehavioralObligation, type BehavioralPunctuality } from "./client-behavioral-punctuality";
-import { prepareProfileZero, zeroCash, zeroCents, zeroDay } from "./client-profile-zero";
+import { prepareProfileZero, validZeroDay, zeroCash, zeroCents, zeroDay } from "./client-profile-zero";
 
 export interface PayLoan {
   id: string; client_id: string; status: string; payment_type: string; created_at: string;
@@ -245,11 +245,14 @@ function buildZeroPaymentProfile(data: ClientProfileData, loanIds?: string[], pe
     const endDate = ending ? zeroDay(ending.cash_date ?? ending.created_at) : null;
     const hasUnresolvedEnd = (l.status === "renegotiated" || l.status === "cancelled") && !endDate;
     return { id: l.id, clientId: data.clientId, startsOn: frozen ? z.activation.financial_date : zeroDay(l.loan_date ?? l.created_at),
-      receiptsComplete: !z.notes.length, scheduleComplete: !!schedule?.complete,
+      receiptsComplete: !z.blocked.has(l.id) && !z.blocked.has("*"), scheduleComplete: !!schedule?.complete,
       unresolvedDiscounts: hasUnresolvedEnd || z.events.some(e => e.loan_id === l.id && Number(e.metadata?.discount_amount ?? e.metadata?.discount ?? 0) > 0),
       ...(endDate ? { ended: { date: endDate, reason: (ending?.event_type === "renovacao" ? "renovacao" : "renegociacao") as "renovacao" | "renegociacao", reversed_at: ending?.reversed_at } } : {}) };
   });
-  const events = z.events.filter(e => zeroDay(e.cash_date) >= z.activation.financial_date).map(e => {
+  // Post-zero identities dated before the zero (retroactive) are applied on the zero day for frozen contracts:
+  // they reduce initial pendencies/coverage, while pre-zero obligations stay excluded from evaluation.
+  const events = z.events.map(e => z.initial.has(e.loan_id) && validZeroDay(zeroDay(e.cash_date)) && zeroDay(e.cash_date) < z.activation.financial_date
+    ? { ...e, cash_date: z.activation.financial_date } : e).map(e => {
     if (e.event_type !== "pagamento") return e;
     const c = zeroCash(e, z.events), amount = c === null ? null : c / 100;
     return { ...e, amount_in: amount, metadata: { ...e.metadata,

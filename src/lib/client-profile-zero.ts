@@ -77,6 +77,8 @@ export function prepareProfileZero(data: ClientProfileData, loanIds?: string[]) 
   const kept = loans.filter(l => !selected || selected.has(l.id));
   const ids = new Set(kept.map(l => l.id));
   const notes = new Set<string>();
+  // Only real gaps compromise indicators, and only for the affected contract ("*" = unlinked).
+  const blocked = new Set<string>();
   const unique = new Map<string, any>();
   const operations = new Map<string, string>();
   for (const e of data.events) {
@@ -84,7 +86,7 @@ export function prepareProfileZero(data: ClientProfileData, loanIds?: string[]) 
     if (e.loan_id && !ids.has(e.loan_id)) continue;
     if (priorEvents.has(e.id)) continue;
     if (!validZeroDay(zeroDay(e.cash_date))) {
-      notes.add("Movimentação sem fronteira temporal comprovada."); continue;
+      notes.add("Movimentação sem fronteira temporal comprovada."); blocked.add(e.loan_id ?? "*"); continue;
     }
     if (zeroDay(e.cash_date) < a.financial_date) notes.add("Operação posterior retroativa: dinheiro incluído no acumulado, sem avaliar comportamento anterior ao Marco Zero.");
     if (unique.has(e.id)) {
@@ -102,7 +104,7 @@ export function prepareProfileZero(data: ClientProfileData, loanIds?: string[]) 
   const renegotiations = data.renegotiations.filter(r => !priorRenegs.has(r.id)
     && ids.has(r.original_loan_id));
   return { activation: a, snapshots: snapshots.filter(s => ids.has(s.loan_id)), initial, loans: kept,
-    events: [...unique.values()], renegotiations, notes: [...notes] };
+    events: [...unique.values()], renegotiations, notes: [...notes], blocked };
 }
 
 /** Cash only; renewal absorption is not a regular receipt. Shared by all three tabs. */
@@ -129,7 +131,9 @@ export function zeroInitialState(s: ProfileZeroSnapshot, currentEvents: any[], c
   const cash = zeroCents(base.regular_cash_received), principal = zeroCents(base.contractual_principal), interest = zeroCents(base.contracted_interest);
   const reversed = amount.reduce<number>((sum, v) => sum + (v ?? 0), 0);
   if (base.cash_evidence !== "proven" || cash === null || principal === null || interest === null || amount.some(v => v === null) || reversed > cash) {
-    return { base: { ...base, regular_cash_received: null, interest_received: null, capital_recovered: null }, principal: null, interest: null,
+    // Total cash stays known when the reversed amounts are; only the interest/capital split is lost.
+    const total = cash !== null && !amount.some(v => v === null) && reversed <= cash ? (cash - reversed) / 100 : null;
+    return { base: { ...base, regular_cash_received: total, interest_received: null, capital_recovered: null }, principal: null, interest: null,
       notes: ["Estorno da base inicial sem divisão comprovável; valores desconhecidos, sem reconstrução antiga."] };
   }
   const retained = cash - reversed, retainedInterest = Math.min(retained, interest), retainedCapital = retained - retainedInterest;

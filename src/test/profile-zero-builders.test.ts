@@ -267,3 +267,25 @@ describe("integração analítica do Marco Zero nas três funções existentes",
     expect(prepareProfileZero(d).loans.map(l => l.id)).toEqual(["l", "new"]);
   });
 });
+describe("Marco Zero — novas operações por identidade, inclusive retroativas", () => {
+  it("pagamento novo com data anterior ao Marco Zero conta no acumulado e no período, sem duplicar", () => {
+    const d = fixture(); d.events.push(payment("retro", "2025-12-30", 40, { created_at: "2026-01-05T10:00:00Z" }));
+    const f = financial(d);
+    expect(f.totalRecebido.value).toBe(60);
+    expect(f.totalRecebido.status).toBe("completo");
+    expect(financial(d, undefined, { from: "2025-12-01", to: "2025-12-31" }).totalRecebido.value).toBe(40);
+    expect(financial(d, undefined, { from: "2026-01-01", to: "2026-01-31" }).totalRecebido.value).toBe(0);
+  });
+  it("retroativo quita pendência inicial sem avaliar atraso anterior e sem bloquear a pontualidade", () => {
+    const d = fixture(); d.events.push(payment("retro", "2025-12-30", 40), payment("after", "2026-01-02", 60));
+    const p = payments(d);
+    expect(p.behavioral?.allocations.map(a => [a.obligationId, a.amount])).toEqual([["old-due", 40], ["next", 60]]);
+    expect(p.punctuality.value).toBe(100);
+    expect(p.punctuality.status).toBe("completo");
+    expect(p.dueUntilToday).toBe(1);
+  });
+  it("estorno de pagamento retroativo remove o valor", () => {
+    const d = fixture(); d.events.push(payment("retro", "2025-12-30", 40, { reversed_at: "2026-01-06T10:00:00Z" }));
+    expect(financial(d).totalRecebido.value).toBe(20);
+  });
+});
