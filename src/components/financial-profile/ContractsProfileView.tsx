@@ -28,11 +28,11 @@ function Stat({ label, value, testId, explanation }: { label: string; value: str
   return <Card><CardContent className="p-3"><Label label={label} explanation={explanation} /><p data-testid={testId} className="mt-1 text-lg font-semibold tabular-nums">{value}</p></CardContent></Card>;
 }
 
-function OpRow({ op }: { op: ContractOp }) {
+function OpRow({ op, initialDate }: { op: ContractOp; initialDate?: string }) {
   const [open, setOpen] = useState(false);
-  const rows: [string, string][] = [["Data", fmtDate(op.date)], ["Valor contratado (sem juros)", money(op.contracted)], ["Juros previstos no contrato", money(op.interest)], ["Situação", situ(op)]];
+  const rows: [string, string][] = [[op.initial ? "Data original registrada" : "Data", fmtDate(op.initial ? initialDate ?? null : op.date)], ["Valor contratado (sem juros)", money(op.contracted)], ["Juros previstos no contrato", money(op.interest)], ["Situação", situ(op)]];
   const amounts = [
-    { label: "Dinheiro pago nesta operação", value: op.kind === "original" ? "—" : money(op.paid), explanation: "Dinheiro que o cliente pagou ao renovar ou renegociar, quando registrado. Não é o total de pagamentos do contrato. No empréstimo inicial, este campo não se aplica." },
+    { label: op.initial ? "Pagamentos acumulados comprovados" : "Dinheiro pago nesta operação", value: op.initial ? money(op.paid) : op.kind === "original" ? "—" : money(op.paid), explanation: op.initial ? "Base inicial comprovada mais os recebimentos posteriores. Não é dinheiro recebido na data de implantação." : "Dinheiro que o cliente pagou ao renovar ou renegociar, quando registrado. Não é o total de pagamentos do contrato. No empréstimo inicial, este campo não se aplica." },
     { label: "Saldo transferido do contrato anterior", value: money(op.absorbed), explanation: "Dívida do contrato anterior que passou para este contrato. Não é dinheiro pago pelo cliente nem dinheiro novo emprestado." },
     { label: op.kind === "original" ? "Dinheiro liberado no empréstimo inicial" : "Dinheiro extra liberado", value: money(op.released), explanation: "Dinheiro realmente liberado ao cliente nesta operação. No empréstimo inicial, é o valor emprestado; na renovação ou renegociação, é somente o dinheiro adicional, sem a dívida transferida." },
   ];
@@ -41,7 +41,7 @@ function OpRow({ op }: { op: ContractOp }) {
     <Button type="button" variant="ghost" onClick={() => setOpen(!open)} aria-expanded={open} className="h-auto w-full items-start justify-start gap-2 whitespace-normal px-0 py-1 text-left">
       <span className="min-w-0 flex-1 space-y-1">
         <span className="block text-xs text-muted-foreground">{fmtDate(op.date)}</span>
-        <span className="block text-sm font-medium">{KIND[op.kind]}</span>
+        <span className="block text-sm font-medium">{op.initial ? "Ativo no início do acompanhamento" : KIND[op.kind]}</span>
         <Badge variant="outline" className="max-w-full whitespace-normal text-left text-[10px]">{situ(op)}</Badge>
         {op.imported && <span className="block text-[10px] text-muted-foreground">Contrato importado</span>}
       </span>
@@ -56,7 +56,7 @@ function OpRow({ op }: { op: ContractOp }) {
   </div>;
 }
 
-function Cycle({ cycle: c, number }: { cycle: ContractCycle; number: number }) {
+function Cycle({ cycle: c, number, initialDates }: { cycle: ContractCycle; number: number; initialDates: Record<string, string> }) {
   const active = c.situation === "Ativo";
   const [open, setOpen] = useState(active);
   return <section className={`border-t py-3 ${active ? "border-primary" : "border-border"}`}>
@@ -65,14 +65,14 @@ function Cycle({ cycle: c, number }: { cycle: ContractCycle; number: number }) {
       <Badge variant="outline" className={`max-w-[45%] whitespace-normal text-left text-[10px] ${active ? "border-primary text-primary" : ""}`}>{active ? "Ciclo ativo" : c.situation}</Badge>
       <ChevronDown className={`mt-1 h-4 w-4 shrink-0 transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
     </Button>
-    {open && <div className="ml-1 mt-3">{c.ops.map((o) => <OpRow key={o.loanId} op={o} />)}</div>}
+    {open && <div className="ml-1 mt-3">{c.ops.map((o) => <OpRow key={o.loanId} op={o} initialDate={initialDates[o.loanId]} />)}</div>}
   </section>;
 }
 
-export default function ContractsProfileView({ profile: p, inPeriod = false }: { profile: ContractsProfile; inPeriod?: boolean }) {
+export default function ContractsProfileView({ profile: p, inPeriod = false, initialDates = {} }: { profile: ContractsProfile; inPeriod?: boolean; initialDates?: Record<string, string> }) {
   const context = inPeriod ? "As quantidades consideram contratos iniciados no período selecionado; as situações são atuais." : "Considera o histórico do cliente ou o ciclo selecionado; as situações são atuais.";
   return <div className="space-y-3">
-    <section className="border-b pb-3"><Label label="Data do primeiro empréstimo" explanation="Início do relacionamento: data do primeiro empréstimo encontrado no histórico do cliente ou no ciclo selecionado. Não muda ao escolher um período. Se faltam contratos antigos, a data pode não representar o primeiro empréstimo que realmente existiu." /><p data-testid="c-start" className="mt-1 text-xl font-semibold tabular-nums">{fmtDate(p.relationshipStart)}</p></section>
+    <section className="border-b pb-3"><Label label={Object.keys(initialDates).length ? "Início dos contratos acompanhados" : "Data do primeiro empréstimo"} explanation="Início do relacionamento: data do primeiro empréstimo encontrado no histórico do cliente ou no ciclo selecionado. Não muda ao escolher um período. Se faltam contratos antigos, a data pode não representar o primeiro empréstimo que realmente existiu." /><p data-testid="c-start" className="mt-1 text-xl font-semibold tabular-nums">{fmtDate(p.relationshipStart)}</p></section>
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
       <Stat label="Empréstimos iniciais" value={String(p.originals)} testId="c-orig" explanation="Contratos que iniciam um ciclo, sem contrato anterior vinculado. Renovações e renegociações não são novos empréstimos iniciais. Contratos cancelados ficam fora da contagem." />
       <Stat label={inPeriod ? "Iniciados no período e ainda ativos" : "Contratos ativos"} value={String(p.active)} testId="c-active" explanation={inPeriod ? "Contratos iniciados dentro do período selecionado que continuam ativos hoje, em dia ou atrasados. Não é a quantidade de contratos ativos naquela data passada." : "Contratos atualmente em aberto, em dia ou atrasados. Contratos encerrados ficam fora."} />
@@ -84,7 +84,7 @@ export default function ContractsProfileView({ profile: p, inPeriod = false }: {
     {p.notes.map((n) => <p key={n} className="text-[11px] leading-snug text-muted-foreground">{n}</p>)}
     <p className="text-[11px] leading-snug text-muted-foreground">Saldo transferido do contrato anterior não é contado como dinheiro novo emprestado nem como dinheiro recebido.</p>
     <section aria-labelledby="contract-history-heading"><h2 id="contract-history-heading" className="mb-2 text-sm font-semibold">Histórico por ciclo</h2>
-      {p.cycles.length === 0 ? <p className="py-3 text-sm text-muted-foreground">Nenhum contrato registrado.</p> : p.cycles.map((c,i) => <Cycle key={c.rootId} cycle={c} number={p.cycles.length-i} />)}
+      {p.cycles.length === 0 ? <p className="py-3 text-sm text-muted-foreground">Nenhum contrato registrado.</p> : p.cycles.map((c,i) => <Cycle key={c.rootId} cycle={c} number={c.stableNumber ?? p.cycles.length-i} initialDates={initialDates} />)}
     </section>
   </div>;
 }

@@ -2,7 +2,7 @@
 
 ## Regras
 
-- Profile zero is analytical-only: freeze source identities under a write barrier, activate explicitly and immutably, with no operational writers or UI integration. Preserve raw values; project cents by cumulative boundaries, require cash evidence for initial splits, and exclude pre-zero behavior.
+- Profile zero is analytical-only: freeze source identities under a write barrier, activate explicitly and immutably, with no operational writers or implicit activation. Preserve raw values; project cents by cumulative boundaries, require cash evidence for initial splits, and exclude pre-zero behavior.
 
 - Renewal affordability uses the locked current cash balance plus actual renewal receipts minus released cash; defer movement synchronization until the transaction is complete and skip redundant balance writes so historical daily balances never decide affordability.
 
@@ -33,4 +33,4 @@
 - Financial and payment profiles share `profileEventsAt` for reversal validity: historical cuts use the selected end date for both cumulative receipt bases; current/full views exclude reversed events, while debt and accumulated percentage/comparison remain explicitly current.
 - Financial profile loads once through `fetchClientProfileData` (refetched on every open) and derives all tabs, cycles and periods in memory via the `build*` functions, so filters never re-query.
 - Profile data coverage ("Sobre os dados deste cliente") is computed per client/cycle only by `src/lib/client-data-coverage.ts`: detailed-since is the first detailed payment after the last undetailed one (never before an import), never a global date; it does not feed financial calculations.
-- Independent behavioral punctuality stays in `client-behavioral-punctuality.ts`, unconnected to UI/operations; callers must prove full receipt coverage and original schedule/amounts, since current installment state cannot prove either. Only closed evaluable obligations enter its percentage; allocations are memory-only and never financial balances.
+- Independent behavioral punctuality stays in `client-behavioral-punctuality.ts`, only in activated profiles; callers must prove full receipt coverage and original schedule/amounts, since current installment state cannot prove either. Only closed evaluable obligations enter its percentage; allocations are memory-only and never financial balances.

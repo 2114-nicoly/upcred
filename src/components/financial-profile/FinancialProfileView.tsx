@@ -105,7 +105,8 @@ export default function FinancialProfileView({ profile: p, accumulatedProfile, p
   const sfx = periodLabel ? " (no período)" : "";
   const comparison = accumulatedProfile ? resolveInterestComparison(accumulatedProfile) : periodLabel ? null : resolveInterestComparison(p);
   const scope = scopeLabel === "ciclo" ? "do ciclo selecionado" : "de todo o histórico deste cliente";
-  const moneyContext = periodLabel ? `Considera somente os valores de ${periodLabel}, dentro ${scope}, usando também os registros anteriores para identificar cada valor.` : `Considera os registros ${scope}.`;
+  const zero = !!p.zeroBaseline;
+  const moneyContext = zero ? (periodLabel ? `Somente movimentações posteriores de ${periodLabel}; a base inicial fica separada, sem datas fictícias.` : "Inclui os valores consolidados dos ativos no início do acompanhamento e as operações posteriores, sem contar dívida transferida como dinheiro novo.") : periodLabel ? `Considera somente os valores de ${periodLabel}, dentro ${scope}, usando também os registros anteriores para identificar cada valor.` : `Considera os registros ${scope}.`;
   const accumulatedContext = `É acumulado ${scope}, mesmo quando você escolhe um período. Não é calculado apenas com os valores do período.`;
   const perHundred = interestPerHundred(p, !!periodLabel);
   const interpretation = perHundred
@@ -114,10 +115,11 @@ export default function FinancialProfileView({ profile: p, accumulatedProfile, p
 
   return (
     <div className="space-y-3">
+      {zero && <p className="text-[11px] text-muted-foreground">{periodLabel ? "Movimentações posteriores no período; a base inicial não representa entrada ou saída nessa data." : "Valores financeiros acumulados: condição inicial dos contratos acompanhados mais operações posteriores. A pontualidade considera apenas o acompanhamento."}</p>}
       {periodLabel && (
         <p data-testid="period-note" className="text-[11px] text-muted-foreground">
           {historicalDate && <>Visão histórica: pagamentos válidos até {historicalDate}. Estornos posteriores não alteram os valores daquela data. </>}
-          Valores de {periodLabel}, considerando também os registros anteriores. “Quanto ainda deve” mostra a dívida atual; o percentual de juros considera o acumulado {scope}.
+          Valores de {periodLabel}, {zero ? "sem atribuir os valores iniciais ao período." : "considerando também os registros anteriores."} “Quanto ainda deve” mostra a dívida atual; o percentual de juros considera o acumulado {scope}.
           {historicalDate && <> O percentual e a comparação acumulados mostram os recebimentos válidos atualmente, fora da visão histórica.</>}
         </p>
       )}
@@ -169,6 +171,18 @@ export default function FinancialProfileView({ profile: p, accumulatedProfile, p
         <Metric layout="row" label={"Multas já recebidas" + sfx} explanation="Soma das multas que o cliente pagou e que estão registradas no histórico. Multas apenas cobradas, mas ainda não pagas, não entram aqui." context={moneyContext} ind={p.multasRecebidas} testId="m-multasRecebidas" />
         </div>
       </section>
+      {periodLabel && p.zeroBaseline && <details className="border-t pt-3 text-xs">
+        <summary className="cursor-pointer font-semibold">Base financeira inicial (fora do período)</summary>
+        <p className="mt-2 text-[11px] text-muted-foreground">Fotografia no início do acompanhamento; valores antigos sem data de recebimento atribuída.</p>
+        <div className="mt-1 divide-y">{([
+          ["Valor emprestado inicial", "contractual_principal"],
+          ["Juros contratados iniciais", "contracted_interest"],
+          ["Pagamentos comprovados iniciais", "regular_cash_received"],
+          ["Juros recebidos iniciais", "interest_received"],
+          ["Capital recuperado inicial", "capital_recovered"],
+          ["Saldo restante inicial", "remaining_balance"],
+        ] as const).map(([label, key]) => p.zeroBaseline?.[key] ? <Metric key={key} layout="row" label={label} explanation="Condição consolidada na fotografia inicial, não uma movimentação do período. Valores sem prova permanecem desconhecidos." context="Não soma novamente aos valores do período." ind={p.zeroBaseline[key]} testId={`baseline-${key}`} /> : null)}</div>
+      </details>}
       <p className="text-[10px] text-muted-foreground">* Valor parcial: o histórico não tem todos os dados necessários; o valor real pode ser maior.</p>
     </div>
   );

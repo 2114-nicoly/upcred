@@ -1,6 +1,7 @@
 # Analytical profile rules
 
-- The three profile builders use the shared `client-profile-zero` context only when `data.profileZero` is explicitly supplied; without it retain the legacy path, because this preparation must not activate companies or change visible indicators.
-- Keep the activation manifest an explicitly supplied authorized input; the current loader must not fetch it implicitly or broaden worker permissions, because its identity frontier is administrative-only.
+- The three profile builders use the shared `client-profile-zero` context only when `data.profileZero` is explicitly supplied; without it retain the legacy path, because profiles without an existing authorized activation retain their current behavior.
+- The profile page explicitly opts into reading an existing activation under RLS; other loaders stay legacy. Never broaden worker access to the administrative identity frontier or infer future schedules from current state, because missing evidence must stay unknown.
 - In the zero path, initial debt is unscored and proven initial advances belong to the frozen calendar; post-activation schedules require explicit proof, because current installment state cannot establish immutable future references.
 - Financial receipt normalization, identity boundaries and initial reversal reconciliation are shared by the zero builders; reuse the existing financial engine and behavioral simulator, because no analytical allocation may become an operational balance or writer.
+- Profile URL filters and tabs preserve the mounted page and stable cycle numbers; the interface presents builder results only, because changing a view must not re-query or recompute operational balances.

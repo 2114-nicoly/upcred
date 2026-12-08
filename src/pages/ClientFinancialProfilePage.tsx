@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input";
 import DataCoverageSection from "@/components/financial-profile/DataCoverageSection";
 import { computeDataCoverage } from "@/lib/client-data-coverage";
 import FinancialProfileView from "@/components/financial-profile/FinancialProfileView";
+import { profileTrackingDates } from "@/lib/profile-zero-presentation";
 
 export default function ClientFinancialProfilePage() {
   const { clientId } = useParams();
@@ -40,7 +41,8 @@ export default function ClientFinancialProfilePage() {
     queryKey: ["client-name", clientId],
     enabled: valid,
     queryFn: async () => {
-      const { data, error } = await supabase.from("clients").select("id,name").eq("id", clientId!).maybeSingle();
+      if (!clientId) throw new Error("Cliente não informado.");
+      const { data, error } = await supabase.from("clients").select("id,name,created_at,admin_id").eq("id", clientId).maybeSingle();
       if (error) throw error;
       return data;
     },
@@ -52,10 +54,16 @@ export default function ClientFinancialProfilePage() {
     enabled: valid && !!client.data,
     gcTime: 0,
     refetchOnMount: "always",
-    queryFn: () => fetchClientProfileData(clientId!),
+    queryFn: () => {
+      if (!clientId || !client.data?.admin_id) throw new Error("Cliente não informado.");
+      return fetchClientProfileData(clientId, { adminId: client.data.admin_id });
+    },
   });
   const derived = <T,>(fn: (d: ClientProfileData) => T) => ({ isError: data.isError, data: data.data ? fn(data.data) : undefined });
-  const allContracts = useMemo(() => derived((d) => buildClientContractsProfile(d)), [data.data, data.isError]);
+  const allContracts = useMemo(() => derived((d) => {
+    const p = buildClientContractsProfile(d);
+    return { ...p, cycles: p.cycles.map((c, i) => ({ ...c, stableNumber: c.stableNumber ?? p.cycles.length - i })) };
+  }), [data.data, data.isError]);
   const cycle = cycleId ? allContracts.data?.cycles.find((c) => c.rootId === cycleId) : undefined;
   const loanIds = cycle?.loanIds;
   const blocked = customInvalid;
@@ -66,8 +74,14 @@ export default function ClientFinancialProfilePage() {
   const payments = useMemo(() => (blocked ? { isError: false, data: undefined } : derived((d) => buildClientPaymentProfile(d, loanIds, period))),
     [data.data, data.isError, cycle?.rootId, periodKey, blocked]);
   const coverage = useMemo(() => (data.data ? computeDataCoverage(data.data, loanIds) : undefined), [data.data, cycle?.rootId]);
-  const contracts = useMemo(() => (blocked ? { isError: false, data: undefined } : derived((d) => buildClientContractsProfile(d, loanIds))),
-    [data.data, data.isError, cycle?.rootId, blocked]);
+  const trackingDates = useMemo(() => data.data ? profileTrackingDates(data.data, client.data?.created_at) : undefined, [data.data, client.data?.created_at]);
+  const zero = data.data?.profileZero;
+  const initialDates = useMemo(() => Object.fromEntries((zero?.snapshots ?? []).map(s => [s.loan_id, s.initial_condition.loan.loan_date])), [zero]);
+  const selectedTab = params.get("aba") ?? "resumo";
+  const contracts = useMemo(() => (blocked ? { isError: false, data: undefined } : derived((d) => {
+    const p = buildClientContractsProfile(d, loanIds);
+    return { ...p, cycles: p.cycles.map(c => ({ ...c, stableNumber: allContracts.data?.cycles.find(a => a.rootId === c.rootId)?.stableNumber ?? c.stableNumber })) };
+  })), [data.data, data.isError, cycle?.rootId, blocked, allContracts.data]);
 
   const back = () => (window.history.length > 1 ? navigate(-1) : navigate(`/clients/${clientId}`));
 
@@ -79,7 +93,7 @@ export default function ClientFinancialProfilePage() {
         </Button>
         <div className="min-w-0">
           <p className="flex items-center gap-1 text-xs text-muted-foreground">
-            <BarChart3 className="h-3 w-3" /> Perfil financeiro · todo o histórico
+            <BarChart3 className="h-3 w-3" /> Perfil financeiro · {zero ? "acompanhamento" : "todo o histórico"}
           </p>
           <h1 className="truncate text-xl font-bold">{client.data?.name ?? (client.isLoading ? "Carregando…" : "Cliente")}</h1>
         </div>
@@ -101,7 +115,7 @@ export default function ClientFinancialProfilePage() {
                 <SelectItem value="all">Todo o histórico</SelectItem>
                 {allContracts.data.cycles.map((c, i) => (
                   <SelectItem key={c.rootId} value={c.rootId}>
-                    Ciclo {allContracts.data.cycles.length - i} · início {new Date(`${c.startDate}T12:00:00`).toLocaleDateString("pt-BR")} · {c.situation}
+                    Ciclo {c.stableNumber ?? allContracts.data.cycles.length - i} · início {new Date(`${c.startDate}T12:00:00`).toLocaleDateString("pt-BR")} · {c.situation}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -124,8 +138,8 @@ export default function ClientFinancialProfilePage() {
             {cycle && !!profile.data?.unlinkedPayments && <p data-testid="unlinked-note" className="text-[11px] text-muted-foreground">{profile.data.unlinkedPayments} pagamento(s) do cliente sem contrato vinculado ficaram fora deste ciclo.</p>}
           </div>
         )}
-        {coverage && <DataCoverageSection coverage={coverage} scopeLabel={cycle ? "ciclo" : "histórico"} />}
-        {customInvalid ? null : <Tabs defaultValue="resumo">
+        {coverage && <DataCoverageSection coverage={coverage} trackingDates={zero ? trackingDates : undefined} scopeLabel={cycle ? "ciclo" : "histórico"} />}
+        {customInvalid ? null : <Tabs value={selectedTab} onValueChange={v => setParam("aba", v === "resumo" ? null : v)}>
           <TabsList className="grid w-full grid-cols-3">
             <TabsTrigger value="resumo">Resumo</TabsTrigger>
             <TabsTrigger value="pagamentos">Pagamentos</TabsTrigger>
@@ -153,7 +167,7 @@ export default function ClientFinancialProfilePage() {
             ) : (
               <>
                 {periodLabel && <p className="mb-2 text-[11px] text-muted-foreground">Operações realizadas de {periodLabel}; situação atual de cada contrato.</p>}
-                <ContractsProfileView inPeriod={!!period} profile={period ? filterContractsByPeriod(contracts.data, period) : contracts.data} />
+                <ContractsProfileView initialDates={initialDates} inPeriod={!!period} profile={period ? filterContractsByPeriod(contracts.data, period) : contracts.data} />
               </>
             )}
           </TabsContent>

@@ -1,3 +1,9 @@
+# Marco Zero — integração à interface
+- [x] Reutilizar as três abas e carregar o contexto apenas por leitura autorizada, mantendo o caminho atual sem ativação.
+- [x] Separar base inicial, comportamento acompanhado e datas informativas; preservar filtros, aba e ciclos.
+- [x] 12 testes novos; suíte completa: 728 aprovados, 4 ignorados (integrações/concorrência não configuradas nesta execução). Compilação aprovada; sessão autorizada e dados simulados conferidos em 360/1280px, sem novas leituras ao trocar filtros/abas/ciclo. Banco real: zero ativações/fotografias.
+- [x] Limitações preservadas: manifesto administrativo não é visível ao trabalhador, que permanece no caminho atual sem contexto autorizado; calendários posteriores não fornecidos com prova permanecem desconhecidos, sem inferir pelo estado corrente. Nenhuma migração, ativação, escrita ou mudança operacional.
+
 # Pesquisa contínua
 
 # Marco Zero — integração dos cálculos, sem ativação ou interface

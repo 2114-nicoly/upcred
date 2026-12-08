@@ -60,6 +60,10 @@ function WrappedRoute({ element }: { element: React.ReactNode }) {
   if (location.pathname === "/clients") params.delete("q");
   // Consuming a loan action must not destroy the dialog it just opened.
   if (/^\/loans\/[^/]+$/.test(location.pathname)) params.delete("action");
+  // Profile filters and selected tab derive in memory; keep the mounted page.
+  if (/^\/clients\/[^/]+\/financial-profile$/.test(location.pathname)) {
+    ["ciclo", "periodo", "de", "ate", "aba"].forEach(p => params.delete(p));
+  }
   const k = location.pathname + params.toString();
   return <PageErrorBoundary key={k}>{element}</PageErrorBoundary>;
 }

@@ -12,7 +12,7 @@ export interface ClientProfileData {
   events: any[];
   renegotiations: any[];
   installments: any[];
-  /** Explicit analytical context only; current loader/UI never activates or selects it. */
+  /** Present only after an authorized read of an existing permanent activation. */
   profileZero?: ProfileZeroContext;
 }
 
@@ -26,7 +26,7 @@ async function fetchAll<T>(build: (a: number, b: number) => any): Promise<T[]> {
   }
 }
 
-export async function fetchClientProfileData(clientId: string): Promise<ClientProfileData> {
+export async function fetchClientProfileData(clientId: string, zeroScope?: { adminId: string }): Promise<ClientProfileData> {
   const loans = await fetchAll<any>((a, b) => supabase.from("loans")
     .select("id,client_id,admin_id,worker_id,amount,total_amount,remaining_balance,status,payment_type,loan_date,created_at,renewed_from_loan_id,is_imported_ongoing,amount_already_paid")
     .eq("client_id", clientId).order("created_at").order("id").range(a, b));
@@ -51,5 +51,20 @@ export async function fetchClientProfileData(clientId: string): Promise<ClientPr
       return out;
     })(),
   ]);
-  return { clientId, loans, events, renegotiations, installments };
+  const result: ClientProfileData = { clientId, loans, events, renegotiations, installments };
+  // Explicit profile-only opt-in; RLS remains authoritative. Never call activation.
+  if (zeroScope) {
+    const { data: activation, error } = await supabase.from("client_profile_zero_activations")
+      .select("id,admin_id,activated_at,financial_date,source_frontier")
+      .eq("admin_id", zeroScope.adminId).maybeSingle();
+    if (error) throw error;
+    if (activation) {
+      const snapshots = await fetchAll<any>((a, b) => supabase.from("client_profile_zero_contracts")
+        .select("activation_id,admin_id,worker_id,client_id,loan_id,initial_condition,evidence_notes")
+        .eq("activation_id", activation.id).eq("admin_id", zeroScope.adminId).eq("client_id", clientId)
+        .order("loan_id").range(a, b));
+      result.profileZero = { activation: activation as unknown as ProfileZeroContext["activation"], snapshots };
+    }
+  }
+  return result;
 }
