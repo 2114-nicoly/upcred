@@ -285,11 +285,32 @@ const dayBefore = (d: string) => { const x = new Date(`${d}T12:00:00`); x.setDat
   return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`; };
 
 /** Histórico como estava ao fim do dia `date` (contratos e eventos até essa data). */
-function cutAt(input: ClientFinancialInput, date: string): ClientFinancialInput {
-  const loans = input.loans.filter((l) => (l.loan_date ?? l.created_at).slice(0, 10) <= date);
+const evDate = (e: ProfileEvent) => (e.cash_date ?? e.created_at ?? "").slice(0, 10);
+const loanDate = (l: ProfileLoan) => (l.loan_date ?? l.created_at).slice(0, 10);
+
+/**
+ * Pagamento com data anterior à data do contrato é confiável quando está
+ * vinculado ao contrato, traz o detalhe por parcela, não é de renovação e foi
+ * registrado depois que o contrato já existia no sistema.
+ */
+export function isReliableEarlyPayment(e: ProfileEvent, loan: ProfileLoan | undefined): boolean {
+  if (!loan || e.event_type !== "pagamento" || e.origin === "renovacao") return false;
+  if (!Array.isArray(e.metadata?.affected_installments)) return false;
+  return !!e.created_at && e.created_at >= loan.created_at;
+}
+
+/** Histórico até o fim do dia `date`. Com `forPayments`, contratos com pagamento antecipado confiável entram na data do pagamento. */
+function cutAt(input: ClientFinancialInput, date: string, forPayments = false): ClientFinancialInput {
+  const byId = new Map(input.loans.map((l) => [l.id, l]));
+  const early = new Set<string>();
+  if (forPayments) for (const e of input.events) {
+    const l = e.loan_id ? byId.get(e.loan_id) : undefined;
+    if (l && evDate(e) <= date && evDate(e) < loanDate(l) && isReliableEarlyPayment(e, l)) early.add(l.id);
+  }
+  const loans = input.loans.filter((l) => loanDate(l) <= date || early.has(l.id));
   const ids = new Set(loans.map((l) => l.id));
   return { clientId: input.clientId, loans,
-    events: input.events.filter((e) => (e.cash_date ?? e.created_at ?? "").slice(0, 10) <= date),
+    events: input.events.filter((e) => evDate(e) <= date),
     renegotiations: input.renegotiations.filter((r) => !r.new_loan_id || ids.has(r.new_loan_id)) };
 }
 const worst = (a: IndicatorStatus, b: IndicatorStatus): IndicatorStatus =>
@@ -308,11 +329,28 @@ function diff(a: Indicator, b: Indicator): Indicator {
  */
 export function computePeriodFinancialProfile(input: ClientFinancialInput, period: Period): ClientFinancialProfile {
   const full = computeClientFinancialProfile(input);
-  const end = computeClientFinancialProfile(cutAt(input, period.to));
-  const start = computeClientFinancialProfile(cutAt(input, dayBefore(period.from)));
-  const k = ["capitalOriginal", "capitalAdicional", "capitalTotal", "capitalRecuperado", "jurosRecebidos", "multasRecebidas", "totalRecebido"] as const;
+  const before = dayBefore(period.from);
+  // Capital pela data do contrato (liberação nunca antecipada).
+  const capEnd = computeClientFinancialProfile(cutAt(input, period.to));
+  const capStart = computeClientFinancialProfile(cutAt(input, before));
+  // Recebimentos pela data efetiva quando o pagamento antecipado é confiável.
+  const payEnd = computeClientFinancialProfile(cutAt(input, period.to, true));
+  const payStart = computeClientFinancialProfile(cutAt(input, before, true));
   const out = { ...full };
-  for (const key of k) out[key] = diff(end[key], start[key]);
+  for (const key of ["capitalOriginal", "capitalAdicional", "capitalTotal"] as const) out[key] = diff(capEnd[key], capStart[key]);
+  for (const key of ["capitalRecuperado", "jurosRecebidos", "multasRecebidas", "totalRecebido"] as const) out[key] = diff(payEnd[key], payStart[key]);
+
+  // Pagamentos antecipados não confiáveis: contam na data do contrato, sinalizados.
+  const byId = new Map(input.loans.map((l) => [l.id, l]));
+  const unreliable = input.events.filter((e) => {
+    const l = e.loan_id ? byId.get(e.loan_id) : undefined;
+    return !e.reversed_at && e.event_type === "pagamento" && l && evDate(e) < loanDate(l) && !isReliableEarlyPayment(e, l);
+  }).length;
+  if (unreliable) {
+    const note = `${unreliable} pagamento(s) com data anterior ao contrato, sem vínculo confiável, contados na data do contrato.`;
+    for (const key of ["capitalRecuperado", "jurosRecebidos", "totalRecebido"] as const)
+      out[key] = { ...out[key], status: out[key].status === "completo" ? "parcial" : out[key].status, notes: [note, ...out[key].notes] };
+  }
   return out;
 }
 

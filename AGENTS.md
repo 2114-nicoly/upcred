@@ -20,3 +20,4 @@
 
 - Client financial profile is computed only by `src/lib/client-financial-profile.ts` (read-only, cents, interest-first with successor loans inheriting only pending principal); absorbed balances never count as received or new capital, and missing bases yield "parcial"/"indisponivel" instead of guessed values.
 - Client punctuality is computed only by `src/lib/client-payment-profile.ts` (read-only): renewal-absorbed, cancelled, renegotiated and penalty installments are excluded, paid dates come from non-reversed payment events with `paid_at` fallback only for non-imported loans without successors, and unknown dates make punctuality partial rather than guessed.
+- Financial profile periods: capital counts by contract date, receipts by payment date only for reliable early payments (linked, detailed, registered after the contract), otherwise flagged; past-period payment tabs rebuild installment state with `stateAsOf` because current status would misstate history.

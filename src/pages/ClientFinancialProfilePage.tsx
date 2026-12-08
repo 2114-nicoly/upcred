@@ -54,20 +54,20 @@ export default function ClientFinancialProfilePage() {
   const profile = useQuery({
     queryKey: ["client-financial-profile", clientId, scope, periodKey],
     placeholderData: (prev) => prev,
-    enabled: valid && !!client.data && scopeReady,
+    enabled: valid && !!client.data && scopeReady && !customInvalid,
     queryFn: () => fetchClientFinancialProfile(clientId!, loanIds, period),
   });
 
   const payments = useQuery({
     queryKey: ["client-payment-profile", clientId, scope, periodKey],
     placeholderData: (prev) => prev,
-    enabled: valid && !!client.data && scopeReady,
+    enabled: valid && !!client.data && scopeReady && !customInvalid,
     queryFn: () => fetchClientPaymentProfile(clientId!, loanIds, period),
   });
 
   const contracts = useQuery({
     queryKey: ["client-contracts-profile", clientId, scope],
-    enabled: valid && !!client.data && scopeReady,
+    enabled: valid && !!client.data && scopeReady && !customInvalid,
     queryFn: () => fetchClientContractsProfile(clientId!, loanIds),
   });
 
@@ -122,11 +122,11 @@ export default function ClientFinancialProfilePage() {
                 <Input type="date" aria-label="Data final" className="h-9" value={ate} min={de || undefined} onChange={(e) => setParam("ate", e.target.value || null)} />
               </div>
             )}
-            {customInvalid && <p className="text-[11px] text-amber-700">Informe datas válidas (início até fim). Enquanto isso, mostrando todo o histórico.</p>}
+            {customInvalid && <p role="alert" className="text-[11px] text-amber-700">Informe uma data inicial e uma data final válidas (início até fim) para ver os resultados.</p>}
             {cycle && <p className="text-[11px] text-muted-foreground">Pagamentos sem contrato vinculado não entram em nenhum ciclo.</p>}
           </div>
         )}
-        <Tabs defaultValue="resumo">
+        {customInvalid ? null : <Tabs defaultValue="resumo">
           <TabsList className="grid w-full grid-cols-3">
             <TabsTrigger value="resumo">Resumo</TabsTrigger>
             <TabsTrigger value="pagamentos">Pagamentos</TabsTrigger>
@@ -142,7 +142,7 @@ export default function ClientFinancialProfilePage() {
               <Card><CardContent className="p-4 text-sm text-muted-foreground">Calculando…</CardContent></Card>
             ) : (
               <>
-                {periodLabel && <p className="mb-2 text-[11px] text-muted-foreground">Parcelas com vencimento de {periodLabel}, com a situação atual de cada uma.</p>}
+                {periodLabel && <p className="mb-2 text-[11px] text-muted-foreground">Parcelas com vencimento de {periodLabel}, com a situação {period!.to < today ? `em ${fmt(period!.to)}` : "atual"}.</p>}
                 <PaymentProfileView profile={payments.data} />
               </>
             )}
@@ -159,7 +159,7 @@ export default function ClientFinancialProfilePage() {
               </>
             )}
           </TabsContent>
-        </Tabs>
+        </Tabs>}
         </>
       )}
     </div>

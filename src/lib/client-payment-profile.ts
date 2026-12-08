@@ -136,6 +136,46 @@ export function computePaymentProfile(input: {
   };
 }
 
+/**
+ * Reconstrói o estado na data `asOf`: eventos registrados até ela e ainda
+ * válidos nela (estornos posteriores não contam), parcelas pagas somente se
+ * um desses eventos as deixou pagas, e renovações/renegociações posteriores
+ * desfeitas. Parcelas sem detalhe e com data de pagamento desconhecida ficam
+ * como estão (sinalizadas).
+ */
+export function stateAsOf(input: { loans: PayLoan[]; installments: PayInstallment[]; events: PayEvent[] }, asOf: string, loanDates: Map<string, string>) {
+  const day = (d?: string | null) => (d ?? "").slice(0, 10);
+  const events = input.events
+    .filter((e) => e.cash_date <= asOf && (!e.reversed_at || day(e.reversed_at) > asOf))
+    .map((e) => ({ ...e, reversed_at: null }));
+  const loans = input.loans.filter((l) => (loanDates.get(l.id) ?? day(l.created_at)) <= asOf);
+  const kept = new Set(loans.map((l) => l.id));
+  const succ = new Set(loans.map((l) => l.renewed_from_loan_id).filter(Boolean) as string[]);
+  const loansAt = loans.map((l) => (l.status === "renegotiated" && !succ.has(l.id) ? { ...l, status: "open" } : l));
+  const applied = new Map<string, number>(), paidBy = new Set<string>();
+  for (const e of events) for (const a of (e.metadata?.affected_installments ?? []) as any[]) {
+    if (!a?.installment_id) continue;
+    applied.set(a.installment_id, (applied.get(a.installment_id) ?? 0) + Number(a.amount_applied ?? 0));
+    if (a.status_after === "paid" && Number(a.amount_applied ?? 0) > 0) paidBy.add(a.installment_id);
+  }
+  const detailed = new Set(input.events.flatMap((e) => ((e.metadata?.affected_installments ?? []) as any[]).map((a) => a?.installment_id)));
+  const loanOf = new Map(loansAt.map((l) => [l.id, l]));
+  const installments = input.installments.filter((i) => kept.has(i.loan_id)).map((i) => {
+    const loan = loanOf.get(i.loan_id)!;
+    const reopened = i.status === "renegotiated" && loan.status !== "renegotiated";
+    if (i.status === "cancelled" || (i.status === "renegotiated" && !reopened)) return i;
+    if (!detailed.has(i.id)) {
+      // Sem detalhe por parcela: só paid_at decide; desconhecido permanece.
+      if (i.status === "paid" && i.paid_at && day(i.paid_at) > asOf) return { ...i, status: "pending", paid_amount: 0 };
+      return reopened ? { ...i, status: "pending" } : i;
+    }
+    if (paidBy.has(i.id)) return { ...i, status: "paid" };
+    const paid = applied.get(i.id) ?? 0;
+    return { ...i, status: paid > 0 ? "partial" : "pending", paid_amount: paid };
+  });
+  return { loans: loansAt, installments, events };
+}
+
 function localToday(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -168,7 +208,13 @@ export async function fetchClientPaymentProfile(clientId: string, loanIds?: stri
     .select("id,event_type,origin,loan_id,cash_date,created_at,reversed_at,metadata")
     .eq("client_id", clientId).eq("event_type", "pagamento").order("created_at").order("id").range(a, b));
   const today = localToday();
-  // Período: parcelas com vencimento dentro dele (até hoje), com a situação atual.
-  return computePaymentProfile({ clientId, loans, installments, events,
-    today: period && period.to < today ? period.to : today, fromDate: period?.from });
+  if (period && period.to < today) {
+    // Período passado: situação das parcelas na data final.
+    const dates = await fetchAll<{ id: string; loan_date: string | null; created_at: string }>((a, b) => supabase.from("loans")
+      .select("id,loan_date,created_at").eq("client_id", clientId).order("created_at").order("id").range(a, b));
+    const loanDates = new Map(dates.map((d) => [d.id, (d.loan_date ?? d.created_at).slice(0, 10)]));
+    const at = stateAsOf({ loans, installments, events }, period.to, loanDates);
+    return computePaymentProfile({ clientId, ...at, today: period.to, fromDate: period.from });
+  }
+  return computePaymentProfile({ clientId, loans, installments, events, today, fromDate: period?.from });
 }

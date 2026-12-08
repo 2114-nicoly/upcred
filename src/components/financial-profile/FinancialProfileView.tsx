@@ -65,7 +65,7 @@ export default function FinancialProfileView({ profile: p, periodLabel, scopeLab
         <Metric label={"Juros efetivamente recebidos" + sfx} ind={p.jurosRecebidos} testId="m-jurosRecebidos" />
         <Metric label={"Multas recebidas" + sfx} ind={p.multasRecebidas} testId="m-multasRecebidas" />
         <Metric label={"Total recebido" + sfx} ind={p.totalRecebido} testId="m-totalRecebido" />
-        <Metric label="Saldo devedor atual" ind={p.saldoDevedor} testId="m-saldoDevedor" />
+        <Metric label={periodLabel ? "Saldo devedor atual (hoje, fora do período)" : "Saldo devedor atual"} ind={p.saldoDevedor} testId="m-saldoDevedor" />
         <Metric label={`Juros sobre o capital (acumulado do ${scopeLabel})`} ind={p.percentualJuros} kind="percent" testId="m-percentualJuros" text={displayPercent(p)} />
       </div>
 
