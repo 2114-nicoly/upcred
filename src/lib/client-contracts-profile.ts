@@ -33,8 +33,10 @@ export interface ContractOp {
   contracted: number | null; interest: number | null;
   paid: number | null; absorbed: number | null; released: number | null;
   imported: boolean; notes: string[];
+  /** Encerrado por sucessor dentro do ciclo (não é quitação). */
+  closedBy: "renovacao" | "renegociacao" | null;
 }
-export interface ContractCycle { rootId: string; ops: ContractOp[] }
+export interface ContractCycle { rootId: string; startDate: string; situation: string; loanIds: string[]; ops: ContractOp[] }
 export interface ContractsProfile {
   relationshipStart: string | null;
   originals: number; active: number; settled: number; renewals: number; renegotiations: number;
@@ -99,9 +101,14 @@ export function computeContractsProfile(clientId: string, allLoans: CLoan[], all
     if (n.length) notes.add("Algumas operações têm informações incompletas.");
     return { loanId: l.id, kind, date: l.loan_date ?? l.created_at.slice(0, 10), status: l.status,
       contracted: c2(amount), interest: c2(interest), paid: c2(paid), absorbed: c2(absorbed), released: c2(released),
-      imported: !!l.is_imported_ongoing, notes: n };
+      imported: !!l.is_imported_ongoing, notes: n, closedBy: null };
   });
 
+  ops.forEach((o, i) => {
+    const p = parentOf(loans[i]);
+    const parentOp = p ? ops.find((x) => x.loanId === p) : undefined;
+    if (parentOp && o.kind !== "original" && o.status !== "cancelled") parentOp.closedBy = o.kind;
+  });
   const cycles = new Map<string, ContractOp[]>();
   loans.forEach((l, i) => { const r = rootOf(l); if (!cycles.has(r)) cycles.set(r, []); cycles.get(r)!.push(ops[i]); });
 
@@ -113,10 +120,15 @@ export function computeContractsProfile(clientId: string, allLoans: CLoan[], all
     relationshipStart: loans.length ? ops.reduce((m, o) => (o.date < m ? o.date : m), ops[0].date) : null,
     originals: counted.filter((o) => o.kind === "original").length,
     active: counted.filter((o) => ACTIVE.has(o.status)).length,
-    settled: counted.filter((o) => o.status === "paid").length,
+    settled: counted.filter((o) => o.status === "paid" && !o.closedBy).length,
     renewals: counted.filter((o) => o.kind === "renovacao").length,
     renegotiations: counted.filter((o) => o.kind === "renegociacao").length + orphan,
-    cycles: [...cycles.entries()].map(([rootId, o]) => ({ rootId, ops: o })).reverse(),
+    cycles: [...cycles.entries()].map(([rootId, o]) => {
+      const live = o.filter((x) => x.status !== "cancelled");
+      const last = live[live.length - 1];
+      const situation = !last ? "Cancelado" : ACTIVE.has(last.status) ? "Ativo" : last.status === "paid" ? "Quitado" : last.status === "renegotiated" ? "Renegociado sem novo contrato" : last.status;
+      return { rootId, startDate: o[0].date, situation, loanIds: o.map((x) => x.loanId), ops: o };
+    }).reverse(),
     notes: [...notes],
   };
 }
@@ -131,7 +143,7 @@ async function fetchAll<T>(build: (a: number, b: number) => PromiseLike<{ data: 
   }
 }
 
-export async function fetchClientContractsProfile(clientId: string): Promise<ContractsProfile> {
+export async function fetchClientContractsProfile(clientId: string, loanIds?: string[]): Promise<ContractsProfile> {
   const loans = await fetchAll<CLoan>((a, b) => supabase.from("loans")
     .select("id,client_id,amount,total_amount,status,loan_date,created_at,renewed_from_loan_id,is_imported_ongoing,amount_already_paid")
     .eq("client_id", clientId).order("created_at").order("id").range(a, b) as any);
@@ -142,5 +154,9 @@ export async function fetchClientContractsProfile(clientId: string): Promise<Con
   const renegs = ids.length ? await fetchAll<CReneg>((a, b) => supabase.from("loan_renegotiations")
     .select("original_loan_id,new_loan_id,released_to_client,client_paid_amount,created_at")
     .in("original_loan_id", ids).order("created_at").order("id").range(a, b) as any) : [];
+  if (loanIds) {
+    const set = new Set(loanIds);
+    return computeContractsProfile(clientId, loans.filter((l) => set.has(l.id)), events, renegs.filter((r) => set.has(r.original_loan_id)));
+  }
   return computeContractsProfile(clientId, loans, events, renegs);
 }

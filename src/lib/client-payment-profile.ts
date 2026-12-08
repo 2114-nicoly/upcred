@@ -150,10 +150,11 @@ async function fetchAll<T>(build: (a: number, b: number) => any): Promise<T[]> {
   }
 }
 
-export async function fetchClientPaymentProfile(clientId: string): Promise<PaymentProfile> {
-  const loans = await fetchAll<PayLoan>((a, b) => supabase.from("loans")
+export async function fetchClientPaymentProfile(clientId: string, loanIds?: string[]): Promise<PaymentProfile> {
+  const allLoans = await fetchAll<PayLoan>((a, b) => supabase.from("loans")
     .select("id,client_id,status,payment_type,created_at,renewed_from_loan_id,is_imported_ongoing")
     .eq("client_id", clientId).order("created_at").order("id").range(a, b));
+  const loans = loanIds ? allLoans.filter((l) => loanIds.includes(l.id)) : allLoans;
   const ids = loans.map((l) => l.id);
   const installments: PayInstallment[] = [];
   for (let k = 0; k < ids.length; k += 100) {

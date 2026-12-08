@@ -1,4 +1,5 @@
-import { useParams, useNavigate } from "react-router-dom";
+import { useParams, useNavigate, useSearchParams } from "react-router-dom";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, BarChart3 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -15,6 +16,8 @@ import FinancialProfileView from "@/components/financial-profile/FinancialProfil
 export default function ClientFinancialProfilePage() {
   const { clientId } = useParams();
   const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const cycleId = params.get("ciclo");
   const valid = !!clientId && /^[0-9a-f-]{36}$/i.test(clientId);
 
   const client = useQuery({
@@ -26,22 +29,32 @@ export default function ClientFinancialProfilePage() {
       return data;
     },
   });
-  const profile = useQuery({
-    queryKey: ["client-financial-profile", clientId],
+  const allContracts = useQuery({
+    queryKey: ["client-contracts-profile", clientId, "all"],
     enabled: valid && !!client.data,
-    queryFn: () => fetchClientFinancialProfile(clientId!),
+    queryFn: () => fetchClientContractsProfile(clientId!),
+  });
+  const cycle = cycleId ? allContracts.data?.cycles.find((c) => c.rootId === cycleId) : undefined;
+  const loanIds = cycle?.loanIds;
+  const scopeReady = !cycleId || !!cycle || allContracts.isSuccess || allContracts.isError;
+  const scope = loanIds ? cycle!.rootId : "all";
+
+  const profile = useQuery({
+    queryKey: ["client-financial-profile", clientId, scope],
+    enabled: valid && !!client.data && scopeReady,
+    queryFn: () => fetchClientFinancialProfile(clientId!, loanIds),
   });
 
   const payments = useQuery({
-    queryKey: ["client-payment-profile", clientId],
-    enabled: valid && !!client.data,
-    queryFn: () => fetchClientPaymentProfile(clientId!),
+    queryKey: ["client-payment-profile", clientId, scope],
+    enabled: valid && !!client.data && scopeReady,
+    queryFn: () => fetchClientPaymentProfile(clientId!, loanIds),
   });
 
   const contracts = useQuery({
-    queryKey: ["client-contracts-profile", clientId],
-    enabled: valid && !!client.data,
-    queryFn: () => fetchClientContractsProfile(clientId!),
+    queryKey: ["client-contracts-profile", clientId, scope],
+    enabled: valid && !!client.data && scopeReady,
+    queryFn: () => fetchClientContractsProfile(clientId!, loanIds),
   });
 
   const back = () => (window.history.length > 1 ? navigate(-1) : navigate(`/clients/${clientId}`));
@@ -67,6 +80,23 @@ export default function ClientFinancialProfilePage() {
       ) : !profile.data ? (
         <Card><CardContent className="p-4 text-sm text-muted-foreground">Calculando…</CardContent></Card>
       ) : (
+        <>
+        {allContracts.data && allContracts.data.cycles.length > 0 && (
+          <div className="space-y-1">
+            <Select value={cycle ? cycle.rootId : "all"} onValueChange={(v) => { const p = new URLSearchParams(params); if (v === "all") p.delete("ciclo"); else p.set("ciclo", v); setParams(p, { replace: true }); }}>
+              <SelectTrigger aria-label="Ciclo de empréstimo" className="h-9 text-sm"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Todo o histórico</SelectItem>
+                {allContracts.data.cycles.map((c, i) => (
+                  <SelectItem key={c.rootId} value={c.rootId}>
+                    Ciclo {allContracts.data.cycles.length - i} · início {new Date(`${c.startDate}T12:00:00`).toLocaleDateString("pt-BR")} · {c.situation}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {cycle && <p className="text-[11px] text-muted-foreground">Pagamentos sem contrato vinculado não entram em nenhum ciclo.</p>}
+          </div>
+        )}
         <Tabs defaultValue="resumo">
           <TabsList className="grid w-full grid-cols-3">
             <TabsTrigger value="resumo">Resumo</TabsTrigger>
@@ -95,6 +125,7 @@ export default function ClientFinancialProfilePage() {
             )}
           </TabsContent>
         </Tabs>
+        </>
       )}
     </div>
   );

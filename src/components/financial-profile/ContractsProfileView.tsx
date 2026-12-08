@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 const KIND = { original: "Empréstimo original", renovacao: "Renovação", renegociacao: "Renegociação" } as const;
 const STATUS: Record<string, string> = { open: "Ativo", overdue: "Atrasado", paid: "Quitado", cancelled: "Cancelado", renegotiated: "Renegociado", renewed: "Renovado" };
 const fmtDate = (d: string | null) => (d ? new Date(`${d.slice(0, 10)}T12:00:00`).toLocaleDateString("pt-BR") : "Indisponível");
+const situ = (op: ContractOp) => op.closedBy === "renovacao" ? "Encerrado por renovação" : op.closedBy === "renegociacao" ? "Encerrado por renegociação" : STATUS[op.status] ?? op.status;
 const money = (v: number | null) => (v === null ? "Não registrado" : formatCurrency(v));
 
 function Stat({ label, value, testId }: { label: string; value: string; testId: string }) {
@@ -28,7 +29,7 @@ function OpRow({ op }: { op: ContractOp }) {
     ["Pago na operação", op.kind === "original" ? "—" : money(op.paid)],
     ["Saldo absorvido", money(op.absorbed)],
     ["Dinheiro liberado", money(op.released)],
-    ["Situação", STATUS[op.status] ?? op.status],
+    ["Situação", situ(op)],
   ];
   return (
     <div className="rounded-md border">
@@ -39,7 +40,7 @@ function OpRow({ op }: { op: ContractOp }) {
           <span className="ml-2 text-xs text-muted-foreground">{fmtDate(op.date)}</span>
         </span>
         {op.notes.length > 0 && <AlertTriangle className="h-3.5 w-3.5 text-amber-600" aria-label="Informação incompleta" />}
-        <Badge variant="outline" className="text-[10px]">{STATUS[op.status] ?? op.status}</Badge>
+        <Badge variant="outline" className="text-[10px]">{situ(op)}</Badge>
         <ChevronDown className={`h-4 w-4 transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
       {open && (
@@ -61,7 +62,7 @@ export default function ContractsProfileView({ profile: p }: { profile: Contract
         <Stat label="Início do relacionamento" value={fmtDate(p.relationshipStart)} testId="c-start" />
         <Stat label="Empréstimos originais" value={String(p.originals)} testId="c-orig" />
         <Stat label="Ativos" value={String(p.active)} testId="c-active" />
-        <Stat label="Quitados" value={String(p.settled)} testId="c-paid" />
+        <Stat label="Quitados (sem renovação)" value={String(p.settled)} testId="c-paid" />
         <Stat label="Renovações" value={String(p.renewals)} testId="c-renew" />
         <Stat label="Renegociações" value={String(p.renegotiations)} testId="c-reneg" />
       </div>

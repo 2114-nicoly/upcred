@@ -276,7 +276,8 @@ async function fetchAll<T>(build: (from: number, to: number) => PromiseLike<{ da
 }
 
 /** Busca (somente leitura, sob as permissões do usuário) e calcula o perfil. */
-export async function fetchClientFinancialProfile(clientId: string): Promise<ClientFinancialProfile> {
+/** loanIds: restringe a um ciclo (contratos, seus eventos e renegociações). */
+export async function fetchClientFinancialProfile(clientId: string, loanIds?: string[]): Promise<ClientFinancialProfile> {
   const loans = await fetchAll<ProfileLoan>((a, b) => supabase.from("loans")
     .select("id,client_id,admin_id,amount,total_amount,remaining_balance,status,created_at,renewed_from_loan_id,is_imported_ongoing,amount_already_paid")
     .eq("client_id", clientId).order("created_at").order("id").range(a, b) as any);
@@ -289,5 +290,12 @@ export async function fetchClientFinancialProfile(clientId: string): Promise<Cli
   const renegotiations = ids.length ? await fetchAll<ProfileRenegotiation>((a, b) => supabase.from("loan_renegotiations")
     .select("original_loan_id,new_loan_id,released_to_client")
     .in("original_loan_id", ids).order("created_at").order("id").range(a, b) as any) : [];
+  if (loanIds) {
+    const set = new Set(loanIds);
+    return computeClientFinancialProfile({ clientId,
+      loans: loans.filter((l) => set.has(l.id)),
+      events: events.filter((e) => !!e.loan_id && set.has(e.loan_id)),
+      renegotiations: renegotiations.filter((r) => set.has(r.original_loan_id)) });
+  }
   return computeClientFinancialProfile({ clientId, loans, events, renegotiations });
 }

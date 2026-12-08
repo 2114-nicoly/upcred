@@ -7,7 +7,7 @@ describe("contratos", () => {
       [L("a"), L("b", { d: 2, renewed_from_loan_id: "a", amount: 1500 }), L("r", { d: 3, renewed_from_loan_id: "b", status: "open" }), L("x", { client_id: "outro" })],
       [{ id: "e", event_type: "renovacao", loan_id: "b", amount_out: 500, metadata: { new_loan_id: "b", renew_paid_amount: 200 } }],
       [{ original_loan_id: "b", new_loan_id: "r", released_to_client: 0, client_paid_amount: 0 }]);
-    expect([p.originals, p.renewals, p.renegotiations, p.active, p.settled]).toEqual([1, 1, 1, 1, 2]);
+    expect([p.originals, p.renewals, p.renegotiations, p.active, p.settled]).toEqual([1, 1, 1, 1, 0]);
     expect(p.cycles).toHaveLength(1);
     const [, ren, neg] = p.cycles[0].ops;
     expect([ren.kind, ren.released, ren.absorbed, ren.paid]).toEqual(["renovacao", 500, 1000, 200]);
@@ -18,5 +18,18 @@ describe("contratos", () => {
     const op = p.cycles[0].ops[1];
     expect([op.released, op.paid, op.absorbed]).toEqual([null, null, null]);
     expect(op.notes.length).toBeGreaterThan(0);
+  });
+});
+describe("ciclos", () => {
+  it("separa ciclos e distingue encerrado por renovação de quitado", () => {
+    const p = computeContractsProfile("c",
+      [L("a"), L("b", { d: 2, renewed_from_loan_id: "a" }), L("z", { d: 5 , status: "open"})], [], []);
+    expect(p.cycles).toHaveLength(2);
+    const old = p.cycles.find((c) => c.rootId === "a")!;
+    expect(old.loanIds).toEqual(["a", "b"]);
+    expect(old.situation).toBe("Quitado");
+    expect(old.ops[0].closedBy).toBe("renovacao");
+    expect(p.cycles.find((c) => c.rootId === "z")!.situation).toBe("Ativo");
+    expect(p.settled).toBe(1);
   });
 });
