@@ -143,3 +143,20 @@ export function zeroInitialState(s: ProfileZeroSnapshot, currentEvents: any[], c
   base.remaining_balance = ((zeroCents(base.remaining_balance) ?? 0) + reversed) / 100;
   return { base, principal: (principal - retainedCapital) / 100, interest: (interest - retainedInterest) / 100, notes: [] as string[] };
 }
+/**
+ * Marco Zero como seleção inicial: mantém só os empréstimos capturados e os criados
+ * depois da implantação, com todo o histórico vinculado a eles; ignora apenas os
+ * contratos já encerrados antes. A data/hora da ativação não restringe cálculos.
+ */
+export function trackedProfileData(data: ClientProfileData): ClientProfileData {
+  const z = data.profileZero;
+  if (!z) return data;
+  const captured = new Set(z.snapshots.filter(s => s.client_id === data.clientId && s.activation_id === z.activation.id).map(s => s.loan_id));
+  const prior = new Set(z.activation.source_frontier.loan_ids);
+  const loans = data.loans.filter(l => captured.has(l.id) || !prior.has(l.id));
+  const ids = new Set(loans.map(l => l.id));
+  return { clientId: data.clientId, loans,
+    events: data.events.filter(e => e.loan_id && ids.has(e.loan_id)),
+    installments: data.installments.filter(i => ids.has(i.loan_id)),
+    renegotiations: data.renegotiations.filter(r => ids.has(r.original_loan_id)) };
+}

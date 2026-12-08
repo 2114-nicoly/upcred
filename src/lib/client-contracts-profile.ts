@@ -13,7 +13,7 @@
  */
 import { fetchClientProfileData, type ClientProfileData } from "@/lib/client-profile-data";
 import { toCents } from "@/lib/client-financial-profile";
-import { prepareProfileZero, zeroCash, zeroCents, zeroDay, zeroInitialState } from "./client-profile-zero";
+import { prepareProfileZero, trackedProfileData, zeroCash, zeroCents, zeroDay, zeroInitialState } from "./client-profile-zero";
 import { profileEventsAt } from "./profile-event-time";
 
 export interface CLoan {
@@ -138,7 +138,7 @@ export function computeContractsProfile(clientId: string, allLoans: CLoan[], all
 
 
 export function buildClientContractsProfile(data: ClientProfileData, loanIds?: string[]): ContractsProfile {
-  if (data.profileZero) return buildZeroContractsProfile(data, loanIds);
+  if (data.profileZero) data = trackedProfileData(data);
   const { clientId } = data;
   const loans = data.loans as CLoan[];
   const events = (data.events as CEvent[]).filter((e) => e.event_type === "renovacao");

@@ -21,7 +21,7 @@ import { profileEventsAt, profileToday } from "@/lib/profile-event-time";
 import { resolveInstallmentPaidDate } from "@/lib/installment-paid-date";
 import type { IndicatorStatus } from "@/lib/client-financial-profile";
 import { computeBehavioralPunctuality, type BehavioralObligation, type BehavioralPunctuality } from "./client-behavioral-punctuality";
-import { prepareProfileZero, validZeroDay, zeroCash, zeroCents, zeroDay } from "./client-profile-zero";
+import { prepareProfileZero, trackedProfileData, validZeroDay, zeroCash, zeroCents, zeroDay } from "./client-profile-zero";
 
 export interface PayLoan {
   id: string; client_id: string; status: string; payment_type: string; created_at: string;
@@ -188,7 +188,7 @@ export function stateAsOf(input: { loans: PayLoan[]; installments: PayInstallmen
 }
 
 export function buildClientPaymentProfile(data: ClientProfileData, loanIds?: string[], period?: { from: string; to: string }): PaymentProfile {
-  if (data.profileZero) return buildZeroPaymentProfile(data, loanIds, period);
+  if (data.profileZero) data = trackedProfileData(data);
   const { clientId } = data;
   const allLoans = data.loans as PayLoan[];
   const loans = loanIds ? allLoans.filter((l) => loanIds.includes(l.id)) : allLoans;

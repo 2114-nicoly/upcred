@@ -21,7 +21,7 @@
  */
 import { fetchClientProfileData, type ClientProfileData } from "@/lib/client-profile-data";
 import { profileEventsAt, profileToday } from "@/lib/profile-event-time";
-import { prepareProfileZero, zeroCash, zeroCents, zeroDay, validZeroDay, zeroInitialState } from "./client-profile-zero";
+import { prepareProfileZero, trackedProfileData, zeroCash, zeroCents, zeroDay, validZeroDay, zeroInitialState } from "./client-profile-zero";
 
 export type IndicatorStatus = "completo" | "parcial" | "indisponivel";
 export interface Indicator {
@@ -445,7 +445,7 @@ export function computePeriodFinancialProfile(input: ClientFinancialInput, perio
 }
 
 export function buildClientFinancialProfile(data: ClientProfileData, loanIds?: string[], period?: Period): ClientFinancialProfile {
-  if (data.profileZero) return buildZeroFinancialProfile(data, loanIds, period);
+  if (data.profileZero) data = trackedProfileData(data);
   const { clientId } = data;
   const loans = data.loans as ProfileLoan[];
   const events = data.events as ProfileEvent[];

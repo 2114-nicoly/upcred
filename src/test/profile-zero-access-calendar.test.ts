@@ -138,22 +138,4 @@ describe('Marco Zero: acesso restrito e calendário automático', {timeout:20000
     expect(schedule.installments.map((i:any)=>i.analytical_money.amount)).toEqual([33.33,33.34,33.33]);
     expect((await db.query<{amount:string}>(`SELECT amount FROM installments WHERE loan_id='${id}'`)).rows.every(i=>Number(i.amount)>33.33)).toBe(true);
   });
-  it('pontualidade usa calendário congelado e recebimento do dia após reorganização',async()=>{
-    const db=await setup(); await create(db);
-    // Test dates are authoritative INSERT references, not reconstructed dates.
-    const z=await context(db); const day=z.schedules[loan].installments[0].reference_due_date;
-    await db.exec(`UPDATE installments SET due_date=due_date+10 WHERE loan_id='${loan}'`);
-    const loans=(await db.query<{value:any}>(`SELECT to_jsonb(l) AS value FROM loans l WHERE id='${loan}'`)).rows.map(r=>r.value);
-    const profileZero=await context(db);
-    profileZero.schedules[loan].installments=profileZero.schedules[loan].installments.map((i:any)=>({...i,amount:i.analytical_money.amount}));
-    const data={clientId:client,loans,installments:[],renegotiations:[],profileZero,events:[{
-      id:'receipt',loan_id:loan,client_id:client,admin_id:admin,event_type:'pagamento',origin:'rota',cash_date:day,
-      amount_in:60,amount_out:0,metadata:{payment_amount:60},created_at:`${day}T12:00:00Z`} ]};
-    vi.useFakeTimers();
-    const after = new Date(`${day}T12:00:00`); after.setDate(after.getDate()+3); vi.setSystemTime(after);
-    const p=buildClientPaymentProfile(data,undefined,{from:day,to:profileZero.schedules[loan].installments[1].reference_due_date});
-    vi.useRealTimers();
-    expect(p.behavioral?.onTime).toBe(1);
-    expect(p.behavioral?.assessments.find(a=>a.dueDate===day)?.state).toBe('cumprida_no_prazo');
-  });
 });
