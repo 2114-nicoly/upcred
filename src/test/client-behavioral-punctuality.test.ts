@@ -228,3 +228,14 @@ describe("pontualidade comportamental isolada e somente de leitura", () => {
     expect(JSON.stringify(input)).toBe(before);
   });
 });
+describe("reconhecimento imediato e penalidade só após o vencimento", () => {
+  it("conta na hora a parcela de hoje paga e a antecipada; a de hoje sem pagamento não penaliza", () => {
+    const base = { obligations: [obligation("t", "2026-12-09"), obligation("f", "2026-12-10")] };
+    const paid = compute(fixture({ ...base, events: [payment("e", "2026-12-09", 200)] }));
+    expect(paid.onTime).toBe(2);
+    expect(paid.evaluatedClosed).toBe(2);
+    const unpaid = compute(fixture(base));
+    expect(unpaid.evaluatedClosed).toBe(0);
+    expect(unpaid.missedAtDue).toBe(0);
+  });
+});

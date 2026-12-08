@@ -40,8 +40,9 @@ describe("Pontualidade inicial presumida sem alterações financeiras", () => {
     const p = payments(d);
     expect(p.partialPayments.value).toBe(1);
     expect(p.paidLate).toBe(1);
-    expect(p.punctuality.value).toBe(50);
-    expect(p.behavioral?.evaluatedClosed).toBe(2);
+    // A pendência anterior quitada depois conta como paga por presunção; a parcial nova continua penalizada.
+    expect(p.punctuality.value).toBe(66.67);
+    expect(p.behavioral?.evaluatedClosed).toBe(3);
   });
   it("preserva parcial inicial vinculada ao futuro sem criar crédito livre", () => {
     const d = fixture(), s = d.profileZero?.snapshots[0];
@@ -66,9 +67,12 @@ describe("Pontualidade inicial presumida sem alterações financeiras", () => {
   it("retroativo novo reduz pendência sem avaliar vencimento anterior", () => {
     const d = fixture(); d.events.push(uiReceipt("retro", "2025-12-30", 40));
     const p = payments(d);
-    expect(p.behavioral?.allocations.map(a => [a.obligationId, a.amount])).toEqual([["prior", 40]]);
-    expect(p.behavioral?.evaluatedClosed).toBe(2);
-    expect(p.punctuality.value).toBe(50);
+    // O retroativo quita a pendência anterior (como na operação) e ela passa a contar como paga.
+    expect(p.behavioral?.allocations).toEqual([]);
+    expect(p.behavioral?.evaluatedClosed).toBe(3);
+    expect(p.punctuality.value).toBe(66.67);
+    const reversed = fixture(); reversed.events.push({ ...uiReceipt("retro", "2025-12-30", 40), reversed_at: "2026-01-03T18:00:00Z" });
+    expect(payments(reversed).behavioral?.evaluatedClosed).toBe(2);
   });
   it("estorno posterior preserva corte histórico e invalida recebimento na visão atual", () => {
     const d = fixture(); d.events.push({ ...uiReceipt("new", "2026-01-02", 60), reversed_at: "2026-01-03T18:00:00Z" });

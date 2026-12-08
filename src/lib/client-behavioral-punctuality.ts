@@ -242,16 +242,20 @@ export function computeBehavioralPunctuality(input: BehavioralInput): Behavioral
     result.allocations.push(...allocations);
     for (const o of obligations) {
       if (o.excludeFromEvaluation) continue;
-      if (o.dueDate > cut || (input.fromDate && o.dueDate < input.fromDate)) continue;
+      if (input.fromDate && o.dueDate < input.fromDate) continue;
       const parts = allocations.filter(a => a.obligationId === o.id);
       const amount = cents(o.amount) ?? 0;
       const initial = cents(o.initialCovered ?? 0) ?? 0;
       const covered = initial + parts.filter(a => a.date <= o.dueDate).reduce((s, a) => s + (cents(a.amount) ?? 0), 0);
+      // Fully met obligations (on time or anticipated) count immediately; future ones only in the current view.
+      const met = amount > 0 && covered >= amount;
+      if (o.dueDate > cut && (!met || historical || input.fromDate)) continue;
       const anticipated = initial + parts.filter(a => a.date < o.dueDate).reduce((s, a) => s + (cents(a.amount) ?? 0), 0);
       const later = parts.filter(a => a.date > o.dueDate).reduce((s, a) => s + (cents(a.amount) ?? 0), 0);
       const closed = o.dueDate < input.today;
-      const state = !closed ? "nao_encerrada" : covered >= amount ? "cumprida_no_prazo" : covered > 0 ? "parcial_no_vencimento" : "nao_cumprida";
-      if (closed && amount > 0) {
+      // Missing or incomplete payment is only penalized after the due date has ended.
+      const state = met ? "cumprida_no_prazo" : !closed ? "nao_encerrada" : covered > 0 ? "parcial_no_vencimento" : "nao_cumprida";
+      if ((closed || met) && amount > 0) {
         result.evaluatedClosed++;
         if (state === "cumprida_no_prazo") result.onTime++;
         else if (state === "parcial_no_vencimento") result.partialAtDue++;

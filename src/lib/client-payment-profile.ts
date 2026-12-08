@@ -21,7 +21,7 @@ import { profileEventsAt, profileToday } from "@/lib/profile-event-time";
 import { resolveInstallmentPaidDate } from "@/lib/installment-paid-date";
 import type { IndicatorStatus } from "@/lib/client-financial-profile";
 import { computeBehavioralPunctuality, type BehavioralObligation, type BehavioralPunctuality } from "./client-behavioral-punctuality";
-import { prepareProfileZero, validZeroDay, zeroCash, zeroCents, zeroDay } from "./client-profile-zero";
+import { prepareProfileZero, validZeroDay, zeroCash, zeroCents, zeroDay, zeroValidEvents } from "./client-profile-zero";
 
 export interface PayLoan {
   id: string; client_id: string; status: string; payment_type: string; created_at: string;
@@ -232,7 +232,8 @@ function buildZeroPaymentProfile(data: ClientProfileData, loanIds?: string[], pe
       || e.metadata.affected_installments.reduce((sum: number, a: any) => sum + (zeroCents(a.amount_applied) ?? 0), 0) !== zeroCash(e, frozen?.initial_condition.payment_evidence ?? []));
     for (const i of schedule?.installments ?? []) {
       if (i.is_penalty || i.status === "cancelled" || i.status === "renegotiated") continue;
-      const old = !!frozen && zeroDay(i.reference_due_date ?? i.due_date) <= z.activation.financial_date;
+      // The activation day itself stays open for normal evaluation; only earlier dues are protected.
+      const old = !!frozen && zeroDay(i.reference_due_date ?? i.due_date) < z.activation.financial_date;
       const money = i.analytical_money;
       const paid = zeroCents(money?.paid_amount ?? i.paid_amount ?? 0);
       const amount = zeroCents(money?.amount ?? i.amount);
@@ -264,18 +265,44 @@ function buildZeroPaymentProfile(data: ClientProfileData, loanIds?: string[], pe
   });
   // Post-zero identities dated before the zero (retroactive) are applied on the zero day for frozen contracts:
   // they reduce initial pendencies/coverage, while pre-zero obligations stay excluded from evaluation.
+  // Retroactive receipts first settle the protected pre-zero pendencies (oldest first), as the
+  // operational payment did; the excess keeps flowing to the simulator on the zero day.
+  const historicalCut = period?.to && period.to < today ? period.to : undefined;
+  const oldBalance = new Map(obligations.filter(o => o.excludeFromEvaluation && o.amount !== null)
+    .map(o => [o.id, { o, left: zeroCents(o.amount) ?? 0, last: null as string | null }]));
+  const retroLeft = new Map<string, number>();
+  for (const e of zeroValidEvents(z.events, historicalCut).filter(e => e.event_type === "pagamento" && z.initial.has(e.loan_id)
+    && validZeroDay(zeroDay(e.cash_date)) && zeroDay(e.cash_date) < z.activation.financial_date
+    && (!historicalCut || zeroDay(e.cash_date) <= historicalCut)).sort((a, b) => zeroDay(a.cash_date).localeCompare(zeroDay(b.cash_date)) || a.id.localeCompare(b.id))) {
+    let rest = zeroCash(e, z.events);
+    if (rest === null) continue;
+    for (const x of [...oldBalance.values()].filter(x => x.o.contractId === e.loan_id).sort((a, b) => a.o.dueDate.localeCompare(b.o.dueDate) || a.o.id.localeCompare(b.o.id))) {
+      const applied = Math.min(rest, x.left);
+      if (applied <= 0) continue;
+      x.left -= applied; rest -= applied; x.last = zeroDay(e.cash_date);
+    }
+    retroLeft.set(e.id, rest);
+  }
   const events = z.events.map(e => z.initial.has(e.loan_id) && validZeroDay(zeroDay(e.cash_date)) && zeroDay(e.cash_date) < z.activation.financial_date
     ? { ...e, cash_date: z.activation.financial_date } : e).map(e => {
     if (e.event_type !== "pagamento") return e;
-    const c = zeroCash(e, z.events), amount = c === null ? null : c / 100;
+    const raw = zeroCash(e, z.events), c = retroLeft.has(e.id) ? retroLeft.get(e.id)! : raw, amount = c === null ? null : c / 100;
     return { ...e, amount_in: amount, metadata: { ...e.metadata,
       ...(e.origin === "renovacao" ? { renew_paid_amount: amount } : {}),
       ...(e.origin === "renegociacao" ? { client_paid_amount: amount } : {}) } };
   });
   const b = computeBehavioralPunctuality({ clientId: data.clientId, today, asOf: period?.to, fromDate: period?.from,
-    contracts, obligations, events });
-  b.evaluatedClosed += presumedInitialOnTime;
-  b.onTime += presumedInitialOnTime;
+    contracts, obligations: obligations.map(o => oldBalance.has(o.id) ? { ...o, amount: oldBalance.get(o.id)!.left / 100 } : o), events });
+  // Pre-zero pendencies later settled in full count as paid and punctual by presumption (never penalized).
+  let settledInitial = 0;
+  for (const x of oldBalance.values()) {
+    const parts = b.allocations.filter(a => a.obligationId === x.o.id);
+    const left = x.left - parts.reduce((s, a) => s + (zeroCents(a.amount) ?? 0), 0);
+    const last = parts.at(-1)?.date ?? x.last;
+    if ((zeroCents(x.o.amount) ?? 0) > 0 && left <= 0 && last && (!period || (last >= period.from && last <= period.to))) settledInitial++;
+  }
+  b.evaluatedClosed += presumedInitialOnTime + settledInitial;
+  b.onTime += presumedInitialOnTime + settledInitial;
   b.punctuality = b.evaluatedClosed ? Math.round(b.onTime * 10000 / b.evaluatedClosed) / 100 : null;
   b.confidence = b.evaluatedClosed === 0 ? "indisponivel" : b.unknownClosed || b.coverageUnknown ? "parcial" : "completo";
   const evaluated = b.assessments.filter(a => a.confidence === "completo" && a.state !== "nao_encerrada");
