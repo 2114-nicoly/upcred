@@ -217,7 +217,7 @@ function buildZeroPaymentProfile(data: ClientProfileData, loanIds?: string[], pe
   const obligations: BehavioralObligation[] = [];
   const contracts = z.loans.map(l => {
     const frozen = z.initial.get(l.id);
-    const schedule = frozen ? { complete: frozen.initial_condition.calendar_basis === "current_at_activation" && frozen.initial_condition.financial_base.reconciled === true,
+    const schedule = frozen ? { complete: frozen.initial_condition.calendar_basis === "current_at_activation",
       installments: frozen.initial_condition.installments } : data.profileZero?.schedules?.[l.id];
     const historicalEnd = period?.to && period.to < today ? period.to : undefined;
     const initialReversals = frozen?.initial_condition.payment_evidence.filter(e => e.event_type === "pagamento" && !e.reversed_at
@@ -232,7 +232,8 @@ function buildZeroPaymentProfile(data: ClientProfileData, loanIds?: string[], pe
       const paid = zeroCents(money?.paid_amount ?? i.paid_amount ?? 0);
       const reversedPaid = initialReversals.reduce((sum, e) => sum + (Array.isArray(e.metadata?.affected_installments) ? e.metadata.affected_installments : []).filter((a: any) => a.installment_id === i.id)
         .reduce((subtotal: number, a: any) => subtotal + (zeroCents(a.amount_applied) ?? 0), 0), 0);
-      const advanceProven = !frozen || paid === 0 || (zeroCents(i.confirmed_advance_amount) === paid);
+      // Frozen paid/partial state at activation is the initial condition, even without older financial detail.
+      const advanceProven = paid !== null;
       obligations.push({ id: i.id, contractId: l.id, dueDate: zeroDay(i.reference_due_date ?? i.due_date),
         amount: frozen ? old ? ((zeroCents(money?.remaining_amount) ?? 0) + reversedPaid) / 100 : money?.amount : i.amount,
         initialCovered: frozen && !old && advanceProven ? Math.max(0, (paid ?? 0) - reversedPaid) / 100 : 0,

@@ -164,13 +164,15 @@ describe("integração analítica do Marco Zero nas três funções existentes",
     expect(payments(d).behavioral?.allocations).toEqual([]);
     expect(financial(d).totalRecebido.value).toBe(20);
   });
-  it("antecipação sem prova e calendário posterior sem referência ficam indisponíveis", () => {
+  it("valor já pago na ativação é condição inicial mesmo sem detalhe anterior", () => {
     const d = fixture(), z = d.profileZero;
     if (!z) throw new Error("fixture");
     z.snapshots[0].initial_condition.installments[1].analytical_money.paid_amount = 10;
     z.snapshots[0].initial_condition.installments[1].confirmed_advance_amount = null;
-    expect(payments(d).punctuality.status).toBe("indisponivel");
-    expect(payments(d).unknownPaidDate).toBe(1);
+    (z.snapshots[0].initial_condition.financial_base as any).reconciled = false;
+    expect(payments(d).punctuality.status).not.toBe("indisponivel");
+    expect(payments(d).unknownPaidDate).toBe(0);
+    expect(payments(d).behavioral?.assessments[0].anticipated).toBe(10);
   });
   it("não classifica dia da ativação ou dia aberto como atraso", () => {
     const d = fixture(), z = d.profileZero;
