@@ -19,3 +19,4 @@
 - Route renegotiation shortcuts reuse LoanDetailPage's opener, carry the selected date and return filters, and consume the action without remounting the loan detail so the existing dialog stays open.
 
 - Client financial profile is computed only by `src/lib/client-financial-profile.ts` (read-only, cents, interest-first with successor loans inheriting only pending principal); absorbed balances never count as received or new capital, and missing bases yield "parcial"/"indisponivel" instead of guessed values.
+- Client punctuality is computed only by `src/lib/client-payment-profile.ts` (read-only): renewal-absorbed, cancelled, renegotiated and penalty installments are excluded, paid dates come from non-reversed payment events with `paid_at` fallback only for non-imported loans without successors, and unknown dates make punctuality partial rather than guessed.

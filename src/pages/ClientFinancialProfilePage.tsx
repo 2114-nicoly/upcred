@@ -5,6 +5,9 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { fetchClientFinancialProfile } from "@/lib/client-financial-profile";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { fetchClientPaymentProfile } from "@/lib/client-payment-profile";
+import PaymentProfileView from "@/components/financial-profile/PaymentProfileView";
 import FinancialProfileView from "@/components/financial-profile/FinancialProfileView";
 
 export default function ClientFinancialProfilePage() {
@@ -25,6 +28,12 @@ export default function ClientFinancialProfilePage() {
     queryKey: ["client-financial-profile", clientId],
     enabled: valid && !!client.data,
     queryFn: () => fetchClientFinancialProfile(clientId!),
+  });
+
+  const payments = useQuery({
+    queryKey: ["client-payment-profile", clientId],
+    enabled: valid && !!client.data,
+    queryFn: () => fetchClientPaymentProfile(clientId!),
   });
 
   const back = () => (window.history.length > 1 ? navigate(-1) : navigate(`/clients/${clientId}`));
@@ -50,7 +59,24 @@ export default function ClientFinancialProfilePage() {
       ) : !profile.data ? (
         <Card><CardContent className="p-4 text-sm text-muted-foreground">Calculando…</CardContent></Card>
       ) : (
-        <FinancialProfileView profile={profile.data} />
+        <Tabs defaultValue="resumo">
+          <TabsList className="grid w-full grid-cols-2">
+            <TabsTrigger value="resumo">Resumo</TabsTrigger>
+            <TabsTrigger value="pagamentos">Pagamentos</TabsTrigger>
+          </TabsList>
+          <TabsContent value="resumo">
+            <FinancialProfileView profile={profile.data} />
+          </TabsContent>
+          <TabsContent value="pagamentos">
+            {payments.isError ? (
+              <Card><CardContent className="p-4 text-sm text-destructive">Não foi possível carregar os pagamentos. Tente novamente.</CardContent></Card>
+            ) : !payments.data ? (
+              <Card><CardContent className="p-4 text-sm text-muted-foreground">Calculando…</CardContent></Card>
+            ) : (
+              <PaymentProfileView profile={payments.data} />
+            )}
+          </TabsContent>
+        </Tabs>
       )}
     </div>
   );
