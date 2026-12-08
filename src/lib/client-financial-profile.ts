@@ -474,8 +474,9 @@ function buildZeroFinancialProfile(data: ClientProfileData, loanIds?: string[], 
       status: values.some(v => v === null) ? (values.some(v => v !== null) ? "parcial" : "indisponivel") : "completo",
       notes: values.some(v => v === null) ? ["Valor inicial sem comprovação suficiente; não reconstruído."] : [] };
   }
-  const calculate = (cut?: string, validityEnd?: string) => {
-    const bases = new Map(z.snapshots.map(s => [s.loan_id, zeroInitialState(s, data.events, cut)]));
+  const calculate = (cut?: string, validityEnd?: string, includeBaseline = true) => {
+    // The same end-date reversal validity governs BOTH cumulative bases.
+    const bases = new Map(z.snapshots.map(s => [s.loan_id, zeroInitialState(s, data.events, validityEnd)]));
     const raw = profileEventsAt(z.events, validityEnd).filter(e => !cut || zeroDay(e.cash_date) <= cut);
     const included = z.loans.filter(l => !cut || (cut >= z.activation.financial_date && (z.initial.has(l.id) || zeroDay(l.loan_date ?? l.created_at) <= cut)));
     const ids = new Set(included.map(l => l.id));
@@ -492,11 +493,12 @@ function buildZeroFinancialProfile(data: ClientProfileData, loanIds?: string[], 
     const result = computeClientFinancialProfile({ clientId: data.clientId, loans: synthetic, events: normalizedEvents,
       renegotiations: z.renegotiations.filter(r => ids.has(r.original_loan_id) && (!r.new_loan_id || ids.has(r.new_loan_id))) }, { reconstructImported: false });
     // Replace synthetic seed capital with contractual INITIAL capital, never count remaining debt as new lending.
-    const initialCapital = z.snapshots.filter(s => ids.has(s.loan_id)).reduce((sum, s) => sum + (zeroCents(s.initial_condition.financial_base.contractual_principal) ?? 0), 0);
+    const initialValues = includeBaseline ? z.snapshots.filter(s => ids.has(s.loan_id)).map(s => zeroCents(s.initial_condition.financial_base.contractual_principal)) : [];
+    const initialCapital = initialValues.reduce<number>((sum, v) => sum + (v ?? 0), 0);
     const successorIds = new Set(z.renegotiations.map(r => r.new_loan_id));
     const newOriginal = included.filter(l => !z.initial.has(l.id) && !l.renewed_from_loan_id && !successorIds.has(l.id))
       .filter(l => l.status !== "cancelled" && !l.is_imported_ongoing).reduce((sum, l) => sum + (zeroCents(l.amount) ?? 0), 0);
-    const unknownCapital = included.some(l => !z.initial.has(l.id) && (l.is_imported_ongoing || zeroCents(l.amount) === null));
+    const unknownCapital = initialValues.some(v => v === null) || included.some(l => !z.initial.has(l.id) && (l.is_imported_ongoing || zeroCents(l.amount) === null));
     result.capitalOriginal = { value: (initialCapital + newOriginal) / 100, status: unknownCapital ? "parcial" : "completo", notes: ["Inclui valores contratuais iniciais; saldo inicial não é nova liberação."] };
     const additions = included.filter(l => !z.initial.has(l.id) && (l.renewed_from_loan_id || successorIds.has(l.id))).map(l => {
       const reneg = z.renegotiations.find(r => r.new_loan_id === l.id);
@@ -506,7 +508,7 @@ function buildZeroFinancialProfile(data: ClientProfileData, loanIds?: string[], 
     result.capitalAdicional = { value: additions.reduce<number>((sum, v) => sum + (v ?? 0), 0) / 100,
       status: additions.some(v => v === null) ? "parcial" : "completo", notes: additions.some(v => v === null) ? ["Liberação adicional não comprovada."] : [] };
     result.capitalTotal = { ...result.capitalAdicional, status: unknownCapital ? "parcial" : result.capitalAdicional.status, value: (initialCapital + newOriginal) / 100 + (result.capitalAdicional.value ?? 0) };
-    for (const [key, baseKey] of [["capitalRecuperado", "capital_recovered"], ["jurosRecebidos", "interest_received"], ["totalRecebido", "regular_cash_received"]] as const) {
+    for (const [key, baseKey] of (includeBaseline ? [["capitalRecuperado", "capital_recovered"], ["jurosRecebidos", "interest_received"], ["totalRecebido", "regular_cash_received"]] as const : [])) {
       const values = z.snapshots.filter(s => ids.has(s.loan_id)).map(s => zeroCents(bases.get(s.loan_id)?.base[baseKey]));
       const ind = result[key];
       const addition = values.reduce<number>((sum, v) => sum + (v ?? 0), 0) / 100;
@@ -519,7 +521,7 @@ function buildZeroFinancialProfile(data: ClientProfileData, loanIds?: string[], 
     // Post-zero penalty receipts have complete event coverage, unlike legacy full-history inference.
     result.multasRecebidas = { ...result.multasRecebidas, status: "completo", notes: [] };
     const initialNotes = [...bases.values()].flatMap(b => b.notes);
-    if (initialNotes.length) for (const key of ["capitalRecuperado", "jurosRecebidos", "totalRecebido"] as const)
+    if (includeBaseline && initialNotes.length) for (const key of ["capitalRecuperado", "jurosRecebidos", "totalRecebido"] as const)
       result[key] = { value: null, status: "indisponivel", notes: initialNotes };
     return result;
   };
@@ -534,14 +536,10 @@ function buildZeroFinancialProfile(data: ClientProfileData, loanIds?: string[], 
   const out = { ...full, zeroBaseline: baseline };
   if (period) {
     const validity = period.to < profileToday() ? period.to : undefined;
-    const start = calculate(dayBefore(period.from), validity), end = calculate(period.to, validity);
+    const start = calculate(dayBefore(period.from), validity, false), end = calculate(period.to, validity, false);
     for (const key of ["capitalOriginal", "capitalAdicional", "capitalTotal", "capitalRecuperado", "jurosRecebidos", "multasRecebidas", "totalRecebido"] as const) {
       out[key] = diff(end[key], start[key]);
-      // Frozen values have no receipt/liberation date inside a period, even the activation month.
-      if (period.from <= z.activation.financial_date && period.to >= z.activation.financial_date) {
-        const bk = ({ capitalOriginal: "contractual_principal", capitalTotal: "contractual_principal", capitalRecuperado: "capital_recovered", jurosRecebidos: "interest_received", totalRecebido: "regular_cash_received" } as Record<string, string>)[key];
-        if (bk && out[key].value !== null) out[key] = { ...out[key], value: Math.round((out[key].value ?? 0) * 100 - (baseline[bk].value ?? 0) * 100) / 100 };
-      }
+      // Frozen amounts never enter period movements, even when initial cash is unknown or reversed.
     }
   }
   const missingCash = z.events.some(e => e.event_type === "pagamento" && zeroCash(e, z.events) === null);

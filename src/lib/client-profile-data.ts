@@ -33,7 +33,7 @@ export async function fetchClientProfileData(clientId: string, zeroScope?: { adm
   const ids = loans.map((l) => l.id);
   const [events, renegotiations, installments] = await Promise.all([
     fetchAll<any>((a, b) => supabase.from("daily_events")
-      .select("id,event_type,origin,client_id,loan_id,amount_in,amount_out,reversed_at,metadata,created_at,cash_date")
+      .select("id,event_type,origin,admin_id,worker_id,client_id,loan_id,amount_in,amount_out,reversed_at,metadata,created_at,cash_date")
       .eq("client_id", clientId)
       .in("event_type", ["pagamento", "recebimento_multa", "renovacao", "emprestimo_novo"])
       .order("created_at").order("id").range(a, b)),

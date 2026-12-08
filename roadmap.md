@@ -1,3 +1,9 @@
+# Auditoria final do Marco Zero
+- [x] Auditar infraestrutura, fronteiras, cálculos, datas, calendários, filtros e permissões; corrigidos períodos com estorno inicial, base desconhecida, principal desconhecido, dados comportamentais indisponíveis e datas inválidas.
+- [x] Suíte com concorrência habilitada: 738 aprovados e 3 ignorados; nove testes novos. O quarto teste antes ignorado passou em PostgreSQL descartável; os três restantes exigem credenciais/empréstimos de um projeto descartável externo. Prévia SELECT de 290 ativos: nenhum bloqueio cadastral, monetário ou duplicidade identificado.
+- [x] Abas conferidas com sessão autorizada e dados simulados em 360/1280px; filtros/aba/ciclo sem novas consultas. Compilação aprovada. Banco real: zero ativações/fotografias; nenhuma alteração operacional.
+- [ ] Ativação definitiva: aguarda autorização e solução analítica autorizada para acesso dos trabalhadores ao contexto sem expor manifesto, além de prova permanente dos calendários posteriores; não ativar nesta etapa.
+
 # Marco Zero — integração à interface
 - [x] Reutilizar as três abas e carregar o contexto apenas por leitura autorizada, mantendo o caminho atual sem ativação.
 - [x] Separar base inicial, comportamento acompanhado e datas informativas; preservar filtros, aba e ciclos.

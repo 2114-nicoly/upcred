@@ -85,6 +85,8 @@ export interface BehavioralAssessment {
   notes: string[];
 }
 export interface BehavioralPunctuality {
+  /** Missing calendar/coverage cannot masquerade as waiting for the first due date. */
+  coverageUnknown?: boolean;
   confidence: BehavioralConfidence;
   punctuality: number | null;
   evaluatedClosed: number;
@@ -147,7 +149,10 @@ export function computeBehavioralPunctuality(input: BehavioralInput): Behavioral
     const obligations = input.obligations.filter(o => o.contractId === contract.id && !o.isPenalty)
       .filter(o => !closedOn || !validDay(o.dueDate) || o.dueDate <= closedOn)
       .slice().sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.id.localeCompare(b.id));
-    if (!obligations.length) { result.notes.push(...notes, "Sem vencimentos comprováveis neste contrato."); continue; }
+    if (!obligations.length) {
+      if (notes.length) result.coverageUnknown = true;
+      result.notes.push(...notes, "Sem vencimentos comprováveis neste contrato."); continue;
+    }
     if (new Set(obligations.map(o => o.id)).size !== obligations.length) notes.push("Vencimentos duplicados: calendário ambíguo.");
     if (obligations.some(o => !validDay(o.dueDate) || (o.dueDate < contract.startsOn && !o.excludeFromEvaluation) || o.dateEvidence === "unproven" || !o.amountProven || cents(o.amount) === null
       || (o.initialCovered !== undefined && (cents(o.initialCovered) === null || (cents(o.initialCovered) ?? 0) > (cents(o.amount) ?? 0)))))

@@ -26,9 +26,11 @@ export function profileTrackingDates(data: ClientProfileData, registered?: strin
 export function behavioralPresentation(p: PaymentProfile) {
   const b = p.behavioral;
   if (!b) return null;
-  const known = b.assessments.filter(a => a.confidence === "completo");
+  const known = b.assessments.filter(a => a.confidence === "completo" && a.state !== "nao_encerrada");
+  const awaiting = b.evaluatedClosed === 0 && b.unknownClosed === 0 && !b.coverageUnknown;
   return {
-    awaiting: b.evaluatedClosed === 0 && b.unknownClosed === 0,
+    awaiting,
+    unavailable: b.confidence === "indisponivel" && !awaiting,
     denominator: b.evaluatedClosed,
     missed: b.partialAtDue + b.missedAtDue,
     recovered: known.filter(a => a.state !== "nao_encerrada" && a.state !== "cumprida_no_prazo" && a.recoveredOn).length,

@@ -165,7 +165,8 @@ function buildZeroContractsProfile(data: ClientProfileData, loanIds?: string[]):
         const adjusted = zeroInitialState(seed, data.events);
         const base = adjusted.base;
         op.initial = true;
-        op.contracted = (zeroCents(base.contractual_principal) ?? 0) / 100;
+        const principal = zeroCents(base.contractual_principal);
+        op.contracted = principal === null ? null : principal / 100;
         const interest = zeroCents(base.contracted_interest);
         op.interest = interest === null ? null : interest / 100;
         const cash = zeroCents(base.regular_cash_received);

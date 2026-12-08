@@ -18,6 +18,7 @@ import DataCoverageSection from "@/components/financial-profile/DataCoverageSect
 import { computeDataCoverage } from "@/lib/client-data-coverage";
 import FinancialProfileView from "@/components/financial-profile/FinancialProfileView";
 import { profileTrackingDates } from "@/lib/profile-zero-presentation";
+import { validZeroDay } from "@/lib/client-profile-zero";
 
 export default function ClientFinancialProfilePage() {
   const { clientId } = useParams();
@@ -28,7 +29,7 @@ export default function ClientFinancialProfilePage() {
   const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   const today = iso(new Date());
   const de = params.get("de") ?? "", ate = params.get("ate") ?? "";
-  const customInvalid = periodMode === "personalizado" && (!de || !ate || de > ate);
+  const customInvalid = periodMode === "personalizado" && (!validZeroDay(de) || !validZeroDay(ate) || de > ate);
   const period = periodMode === "mes" ? { from: `${today.slice(0, 8)}01`, to: today }
     : periodMode === "personalizado" && !customInvalid ? { from: de, to: ate } : undefined;
   const periodKey = period ? `${period.from}_${period.to}` : "tudo";
@@ -77,7 +78,8 @@ export default function ClientFinancialProfilePage() {
   const trackingDates = useMemo(() => data.data ? profileTrackingDates(data.data, client.data?.created_at) : undefined, [data.data, client.data?.created_at]);
   const zero = data.data?.profileZero;
   const initialDates = useMemo(() => Object.fromEntries((zero?.snapshots ?? []).map(s => [s.loan_id, s.initial_condition.loan.loan_date])), [zero]);
-  const selectedTab = params.get("aba") ?? "resumo";
+  const requestedTab = params.get("aba");
+  const selectedTab = requestedTab && ["resumo", "pagamentos", "contratos"].includes(requestedTab) ? requestedTab : "resumo";
   const contracts = useMemo(() => (blocked ? { isError: false, data: undefined } : derived((d) => {
     const p = buildClientContractsProfile(d, loanIds);
     return { ...p, cycles: p.cycles.map(c => ({ ...c, stableNumber: allContracts.data?.cycles.find(a => a.rootId === c.rootId)?.stableNumber ?? c.stableNumber })) };
