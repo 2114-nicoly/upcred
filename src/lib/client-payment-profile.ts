@@ -17,6 +17,7 @@
  * - Pontualidade = no prazo ÷ (no prazo + com atraso + vencidas em aberto).
  */
 import { fetchClientProfileData, type ClientProfileData } from "@/lib/client-profile-data";
+import { profileEventsAt, profileToday } from "@/lib/profile-event-time";
 import { resolveInstallmentPaidDate } from "@/lib/installment-paid-date";
 import type { IndicatorStatus } from "@/lib/client-financial-profile";
 
@@ -147,9 +148,7 @@ export function computePaymentProfile(input: {
  */
 export function stateAsOf(input: { loans: PayLoan[]; installments: PayInstallment[]; events: PayEvent[] }, asOf: string, loanDates: Map<string, string>) {
   const day = (d?: string | null) => (d ?? "").slice(0, 10);
-  const events = input.events
-    .filter((e) => e.cash_date <= asOf && (!e.reversed_at || day(e.reversed_at) > asOf))
-    .map((e) => ({ ...e, reversed_at: null }));
+  const events = profileEventsAt(input.events, asOf);
   const loans = input.loans.filter((l) => (loanDates.get(l.id) ?? day(l.created_at)) <= asOf);
   const kept = new Set(loans.map((l) => l.id));
   const succ = new Set(loans.map((l) => l.renewed_from_loan_id).filter(Boolean) as string[]);
@@ -185,12 +184,6 @@ export function stateAsOf(input: { loans: PayLoan[]; installments: PayInstallmen
   return { loans: loansAt, installments: installments.filter(Boolean) as PayInstallment[], events, historicalUnknown };
 }
 
-function localToday(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
-
 export function buildClientPaymentProfile(data: ClientProfileData, loanIds?: string[], period?: { from: string; to: string }): PaymentProfile {
   const { clientId } = data;
   const allLoans = data.loans as PayLoan[];
@@ -198,7 +191,7 @@ export function buildClientPaymentProfile(data: ClientProfileData, loanIds?: str
   const scoped = new Set(loans.map((l) => l.id));
   const installments = (data.installments as PayInstallment[]).filter((i) => scoped.has(i.loan_id));
   const events = (data.events as PayEvent[]).filter((e) => e.event_type === "pagamento");
-  const today = localToday();
+  const today = profileToday();
   if (period && period.to < today) {
     // Período passado: situação das parcelas na data final.
     const loanDates = new Map((data.loans as any[]).map((d) => [d.id, (d.loan_date ?? d.created_at).slice(0, 10)]));

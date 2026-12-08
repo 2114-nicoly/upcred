@@ -1,5 +1,9 @@
 # Pesquisa contínua
 
+# Estornos temporais no Perfil
+- [x] Compartilhar validade dos eventos pela data final entre Resumo e Pagamentos, preservando saldo atual.
+- [x] Sete testes novos e 589 testes passaram (3 ignorados); quatro eventos reais conferidos antes/depois do estorno, Patrícia preservada e visão histórica verificada em 360/579/1280px, somente por leitura.
+
 # Comparação acumulada de juros
 - [x] Ajustar barras proporcionais e interpretação de excessos exatos ou mínimos comprovados, sem mudar fórmulas.
 - [x] 25 testes passaram; apresentação conferida com dados de teste em 360, 573 e 1280px, incluindo período sem recebimentos e acumulado preservado.

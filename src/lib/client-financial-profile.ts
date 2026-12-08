@@ -20,6 +20,7 @@
  * - Saldo devedor = soma de loans.remaining_balance dos contratos ativos.
  */
 import { fetchClientProfileData, type ClientProfileData } from "@/lib/client-profile-data";
+import { profileEventsAt, profileToday } from "@/lib/profile-event-time";
 
 export type IndicatorStatus = "completo" | "parcial" | "indisponivel";
 export interface Indicator {
@@ -411,21 +412,24 @@ function diff(a: Indicator, b: Indicator): Indicator {
  */
 export function computePeriodFinancialProfile(input: ClientFinancialInput, period: Period): ClientFinancialProfile {
   const full = computeClientFinancialProfile(input);
+  // Both cumulative cuts use validity at the selected END, not at their own date.
+  // Otherwise a reversal during the period could become a negative receipt.
+  const temporal = { ...input, events: profileEventsAt(input.events, period.to < profileToday() ? period.to : undefined) };
   const before = dayBefore(period.from);
   // Capital pela data do contrato (liberação nunca antecipada).
-  const capEnd = computeClientFinancialProfile(cutAt(input, period.to));
-  const capStart = computeClientFinancialProfile(cutAt(input, before));
+  const capEnd = computeClientFinancialProfile(cutAt(temporal, period.to));
+  const capStart = computeClientFinancialProfile(cutAt(temporal, before));
   // Recebimentos pela data efetiva quando o pagamento antecipado é confiável.
   const noRec = { reconstructImported: false };
-  const payEnd = computeClientFinancialProfile(cutAt(input, period.to, true), noRec);
-  const payStart = computeClientFinancialProfile(cutAt(input, before, true), noRec);
+  const payEnd = computeClientFinancialProfile(cutAt(temporal, period.to, true), noRec);
+  const payStart = computeClientFinancialProfile(cutAt(temporal, before, true), noRec);
   const out = { ...full };
   for (const key of ["capitalOriginal", "capitalAdicional", "capitalTotal"] as const) out[key] = diff(capEnd[key], capStart[key]);
   for (const key of ["capitalRecuperado", "jurosRecebidos", "multasRecebidas", "totalRecebido"] as const) out[key] = diff(payEnd[key], payStart[key]);
 
   // Pagamentos antecipados não confiáveis: contam na data do contrato, sinalizados.
   const byId = new Map(input.loans.map((l) => [l.id, l]));
-  const unreliable = input.events.filter((e) => {
+  const unreliable = temporal.events.filter((e) => {
     const l = e.loan_id ? byId.get(e.loan_id) : undefined;
     return !e.reversed_at && e.event_type === "pagamento" && l && evDate(e) < loanDate(l) && !isReliableEarlyPayment(e, l);
   }).length;

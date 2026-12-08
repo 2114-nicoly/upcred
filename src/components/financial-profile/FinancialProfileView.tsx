@@ -101,7 +101,7 @@ function Metric({ label, explanation, context, interpretation, ind, kind = "mone
   return layout === "card" ? <Card><CardContent className="p-3">{content}</CardContent></Card> : content;
 }
 
-export default function FinancialProfileView({ profile: p, accumulatedProfile, periodLabel, scopeLabel = "histórico" }: { profile: ClientFinancialProfile; accumulatedProfile?: ClientFinancialProfile; periodLabel?: string; scopeLabel?: string }) {
+export default function FinancialProfileView({ profile: p, accumulatedProfile, periodLabel, historicalDate, scopeLabel = "histórico" }: { profile: ClientFinancialProfile; accumulatedProfile?: ClientFinancialProfile; periodLabel?: string; historicalDate?: string; scopeLabel?: string }) {
   const sfx = periodLabel ? " (no período)" : "";
   const comparison = accumulatedProfile ? resolveInterestComparison(accumulatedProfile) : periodLabel ? null : resolveInterestComparison(p);
   const scope = scopeLabel === "ciclo" ? "do ciclo selecionado" : "de todo o histórico deste cliente";
@@ -116,12 +116,14 @@ export default function FinancialProfileView({ profile: p, accumulatedProfile, p
     <div className="space-y-3">
       {periodLabel && (
         <p data-testid="period-note" className="text-[11px] text-muted-foreground">
+          {historicalDate && <>Visão histórica: pagamentos válidos até {historicalDate}. Estornos posteriores não alteram os valores daquela data. </>}
           Valores de {periodLabel}, considerando também os registros anteriores. “Quanto ainda deve” mostra a dívida atual; o percentual de juros considera o acumulado {scope}.
+          {historicalDate && <> O percentual e a comparação acumulados mostram os recebimentos válidos atualmente, fora da visão histórica.</>}
         </p>
       )}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Metric label={"Total emprestado" + sfx} explanation="Soma dos empréstimos iniciais com o dinheiro extra liberado depois. Não inclui juros contratados nem conta de novo a dívida transferida para outro contrato." context={moneyContext} ind={p.capitalTotal} testId="m-capitalTotal" />
-        <Metric label={"Total pago pelo cliente" + sfx} explanation="Soma dos pagamentos recebidos, incluindo devolução do dinheiro emprestado, juros e multas. Descontos e dívidas transferidas para outro contrato não são pagamentos. Valores estornados não contam como recebidos." context={moneyContext} ind={p.totalRecebido} testId="m-totalRecebido" />
+        <Metric label={"Total pago pelo cliente" + sfx} explanation="Soma dos pagamentos recebidos, incluindo devolução do dinheiro emprestado, juros e multas. Descontos e dívidas transferidas para outro contrato não são pagamentos. Na visão histórica, só estornos feitos até a data final invalidam o pagamento; na visão atual, pagamentos estornados ficam fora." context={moneyContext} ind={p.totalRecebido} testId="m-totalRecebido" />
         <Metric label={"Juros já recebidos" + sfx} explanation="Parte dos pagamentos identificada como juros que você já recebeu. Juros apenas previstos no contrato não entram aqui. Não é lucro líquido: despesas não foram descontadas." context={moneyContext} ind={p.jurosRecebidos} testId="m-jurosRecebidos" />
         <Metric label={periodLabel ? "Quanto ainda deve (hoje, fora do período)" : "Quanto ainda deve"} explanation="Saldo que ainda falta pagar nos contratos ativos, conforme o saldo atual registrado. Não é apenas o dinheiro originalmente emprestado: pode incluir juros ainda devidos no contrato." context={`Mostra a dívida atual ${scope}, não a dívida em uma data passada. Multas pendentes são tratadas separadamente.`} ind={p.saldoDevedor} testId="m-saldoDevedor" />
       </div>

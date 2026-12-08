@@ -132,7 +132,7 @@ export default function ClientFinancialProfilePage() {
             <TabsTrigger value="contratos">Contratos</TabsTrigger>
           </TabsList>
           <TabsContent value="resumo">
-            <FinancialProfileView profile={profile.data} accumulatedProfile={accumulatedProfile} periodLabel={periodLabel} scopeLabel={cycle ? "ciclo" : "histórico"} />
+            <FinancialProfileView profile={profile.data} accumulatedProfile={accumulatedProfile} periodLabel={periodLabel} historicalDate={period && period.to < today ? fmt(period.to) : undefined} scopeLabel={cycle ? "ciclo" : "histórico"} />
           </TabsContent>
           <TabsContent value="pagamentos">
             {payments.isError ? (
