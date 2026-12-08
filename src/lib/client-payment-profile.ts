@@ -16,7 +16,7 @@
  *   contam domingos.
  * - Pontualidade = no prazo ÷ (no prazo + com atraso + vencidas em aberto).
  */
-import { supabase } from "@/integrations/supabase/client";
+import { fetchClientProfileData, type ClientProfileData } from "@/lib/client-profile-data";
 import { resolveInstallmentPaidDate } from "@/lib/installment-paid-date";
 import type { IndicatorStatus } from "@/lib/client-financial-profile";
 
@@ -190,38 +190,18 @@ function localToday(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-async function fetchAll<T>(build: (a: number, b: number) => any): Promise<T[]> {
-  const out: T[] = [];
-  for (let a = 0; ; a += 1000) {
-    const { data, error } = await build(a, a + 999);
-    if (error) throw error;
-    out.push(...(data ?? []));
-    if (!data || data.length < 1000) return out;
-  }
-}
 
-export async function fetchClientPaymentProfile(clientId: string, loanIds?: string[], period?: { from: string; to: string }): Promise<PaymentProfile> {
-  const allLoans = await fetchAll<PayLoan>((a, b) => supabase.from("loans")
-    .select("id,client_id,status,payment_type,created_at,renewed_from_loan_id,is_imported_ongoing")
-    .eq("client_id", clientId).order("created_at").order("id").range(a, b));
+export function buildClientPaymentProfile(data: ClientProfileData, loanIds?: string[], period?: { from: string; to: string }): PaymentProfile {
+  const { clientId } = data;
+  const allLoans = data.loans as PayLoan[];
   const loans = loanIds ? allLoans.filter((l) => loanIds.includes(l.id)) : allLoans;
-  const ids = loans.map((l) => l.id);
-  const installments: PayInstallment[] = [];
-  for (let k = 0; k < ids.length; k += 100) {
-    const chunk = ids.slice(k, k + 100);
-    installments.push(...await fetchAll<PayInstallment>((a, b) => supabase.from("installments")
-      .select("id,loan_id,amount,paid_amount,due_date,status,is_penalty,paid_at")
-      .in("loan_id", chunk).order("id").range(a, b)));
-  }
-  const events = await fetchAll<PayEvent>((a, b) => supabase.from("daily_events")
-    .select("id,event_type,origin,loan_id,cash_date,created_at,reversed_at,metadata")
-    .eq("client_id", clientId).eq("event_type", "pagamento").order("created_at").order("id").range(a, b));
+  const scoped = new Set(loans.map((l) => l.id));
+  const installments = (data.installments as PayInstallment[]).filter((i) => scoped.has(i.loan_id));
+  const events = (data.events as PayEvent[]).filter((e) => e.event_type === "pagamento");
   const today = localToday();
   if (period && period.to < today) {
     // Período passado: situação das parcelas na data final.
-    const dates = await fetchAll<{ id: string; loan_date: string | null; created_at: string }>((a, b) => supabase.from("loans")
-      .select("id,loan_date,created_at").eq("client_id", clientId).order("created_at").order("id").range(a, b));
-    const loanDates = new Map(dates.map((d) => [d.id, (d.loan_date ?? d.created_at).slice(0, 10)]));
+    const loanDates = new Map((data.loans as any[]).map((d) => [d.id, (d.loan_date ?? d.created_at).slice(0, 10)]));
     const { historicalUnknown, ...at } = stateAsOf({ loans, installments, events }, period.to, loanDates);
     const unknownInPeriod = installments.filter((i) => i.due_date.slice(0, 10) >= period.from && i.due_date.slice(0, 10) <= period.to
       && !at.installments.some((x) => x.id === i.id) && at.loans.some((l) => l.id === i.loan_id) && !i.is_penalty).length;
@@ -233,4 +213,8 @@ export async function fetchClientPaymentProfile(clientId: string, loanIds?: stri
       punctuality: { ...r.punctuality, status: st(r.punctuality.status), notes: [note, ...r.punctuality.notes] } };
   }
   return computePaymentProfile({ clientId, loans, installments, events, today, fromDate: period?.from });
+}
+
+export async function fetchClientPaymentProfile(clientId: string, loanIds?: string[], period?: { from: string; to: string }): Promise<PaymentProfile> {
+  return buildClientPaymentProfile(await fetchClientProfileData(clientId), loanIds, period);
 }

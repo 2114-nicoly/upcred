@@ -19,7 +19,7 @@
  * - Multas = recebimento_multa não estornados; nunca entram nos juros.
  * - Saldo devedor = soma de loans.remaining_balance dos contratos ativos.
  */
-import { supabase } from "@/integrations/supabase/client";
+import { fetchClientProfileData, type ClientProfileData } from "@/lib/client-profile-data";
 
 export type IndicatorStatus = "completo" | "parcial" | "indisponivel";
 export interface Indicator {
@@ -269,15 +269,6 @@ export function computeClientFinancialProfile(input: ClientFinancialInput): Clie
   };
 }
 
-async function fetchAll<T>(build: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>): Promise<T[]> {
-  const out: T[] = [];
-  for (let from = 0; ; from += 1000) {
-    const { data, error } = await build(from, from + 999);
-    if (error) throw error;
-    out.push(...(data ?? []));
-    if (!data || data.length < 1000) return out;
-  }
-}
 
 /** Busca (somente leitura, sob as permissões do usuário) e calcula o perfil. */
 /** loanIds: restringe a um ciclo (contratos, seus eventos e renegociações). */
@@ -356,19 +347,11 @@ export function computePeriodFinancialProfile(input: ClientFinancialInput, perio
   return out;
 }
 
-export async function fetchClientFinancialProfile(clientId: string, loanIds?: string[], period?: Period): Promise<ClientFinancialProfile> {
-  const loans = await fetchAll<ProfileLoan>((a, b) => supabase.from("loans")
-    .select("id,client_id,admin_id,amount,total_amount,remaining_balance,status,created_at,loan_date,renewed_from_loan_id,is_imported_ongoing,amount_already_paid")
-    .eq("client_id", clientId).order("created_at").order("id").range(a, b) as any);
-  const ids = loans.map((l) => l.id);
-  const events = await fetchAll<ProfileEvent>((a, b) => supabase.from("daily_events")
-    .select("id,event_type,origin,client_id,loan_id,amount_in,amount_out,reversed_at,metadata,created_at,cash_date")
-    .eq("client_id", clientId)
-    .in("event_type", ["pagamento", "recebimento_multa", "renovacao", "emprestimo_novo"])
-    .order("created_at").order("id").range(a, b) as any);
-  const renegotiations = ids.length ? await fetchAll<ProfileRenegotiation>((a, b) => supabase.from("loan_renegotiations")
-    .select("original_loan_id,new_loan_id,released_to_client")
-    .in("original_loan_id", ids).order("created_at").order("id").range(a, b) as any) : [];
+export function buildClientFinancialProfile(data: ClientProfileData, loanIds?: string[], period?: Period): ClientFinancialProfile {
+  const { clientId } = data;
+  const loans = data.loans as ProfileLoan[];
+  const events = data.events as ProfileEvent[];
+  const renegotiations = data.renegotiations as ProfileRenegotiation[];
   const unlinkedPayments = events.filter((e) => e.event_type === "pagamento" && !e.reversed_at && !e.loan_id).length;
   if (loanIds) {
     const set = new Set(loanIds);
@@ -380,4 +363,8 @@ export async function fetchClientFinancialProfile(clientId: string, loanIds?: st
   }
   const input = { clientId, loans, events, renegotiations };
   return { ...(period ? computePeriodFinancialProfile(input, period) : computeClientFinancialProfile(input)), unlinkedPayments };
+}
+
+export async function fetchClientFinancialProfile(clientId: string, loanIds?: string[], period?: Period): Promise<ClientFinancialProfile> {
+  return buildClientFinancialProfile(await fetchClientProfileData(clientId), loanIds, period);
 }

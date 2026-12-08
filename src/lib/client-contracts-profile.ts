@@ -11,7 +11,7 @@
  *   capital novo nem recebimento. Sem fonte, o campo fica null (incompleto).
  * - Contratos cancelados aparecem com a situação, mas não entram nas contagens.
  */
-import { supabase } from "@/integrations/supabase/client";
+import { fetchClientProfileData, type ClientProfileData } from "@/lib/client-profile-data";
 import { toCents } from "@/lib/client-financial-profile";
 
 export interface CLoan {
@@ -133,32 +133,21 @@ export function computeContractsProfile(clientId: string, allLoans: CLoan[], all
   };
 }
 
-async function fetchAll<T>(build: (a: number, b: number) => PromiseLike<{ data: T[] | null; error: unknown }>): Promise<T[]> {
-  const out: T[] = [];
-  for (let a = 0; ; a += 1000) {
-    const { data, error } = await build(a, a + 999);
-    if (error) throw error;
-    out.push(...(data ?? []));
-    if (!data || data.length < 1000) return out;
-  }
-}
 
-export async function fetchClientContractsProfile(clientId: string, loanIds?: string[]): Promise<ContractsProfile> {
-  const loans = await fetchAll<CLoan>((a, b) => supabase.from("loans")
-    .select("id,client_id,amount,total_amount,status,loan_date,created_at,renewed_from_loan_id,is_imported_ongoing,amount_already_paid")
-    .eq("client_id", clientId).order("created_at").order("id").range(a, b) as any);
-  const ids = loans.map((l) => l.id);
-  const events = await fetchAll<CEvent>((a, b) => supabase.from("daily_events")
-    .select("id,event_type,loan_id,amount_out,reversed_at,metadata")
-    .eq("client_id", clientId).eq("event_type", "renovacao").order("created_at").order("id").range(a, b) as any);
-  const renegs = ids.length ? await fetchAll<CReneg>((a, b) => supabase.from("loan_renegotiations")
-    .select("original_loan_id,new_loan_id,released_to_client,client_paid_amount,created_at")
-    .in("original_loan_id", ids).order("created_at").order("id").range(a, b) as any) : [];
+export function buildClientContractsProfile(data: ClientProfileData, loanIds?: string[]): ContractsProfile {
+  const { clientId } = data;
+  const loans = data.loans as CLoan[];
+  const events = (data.events as CEvent[]).filter((e) => e.event_type === "renovacao");
+  const renegs = data.renegotiations as CReneg[];
   if (loanIds) {
     const set = new Set(loanIds);
     return computeContractsProfile(clientId, loans.filter((l) => set.has(l.id)), events, renegs.filter((r) => set.has(r.original_loan_id)));
   }
   return computeContractsProfile(clientId, loans, events, renegs);
+}
+
+export async function fetchClientContractsProfile(clientId: string, loanIds?: string[]): Promise<ContractsProfile> {
+  return buildClientContractsProfile(await fetchClientProfileData(clientId), loanIds);
 }
 
 /** Operações (contratos) iniciadas no período; ciclos sem operação no período somem. */

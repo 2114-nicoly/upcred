@@ -5,12 +5,14 @@ import { ArrowLeft, BarChart3 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { fetchClientFinancialProfile } from "@/lib/client-financial-profile";
+import { buildClientFinancialProfile } from "@/lib/client-financial-profile";
+import { fetchClientProfileData, type ClientProfileData } from "@/lib/client-profile-data";
+import { useMemo } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { fetchClientPaymentProfile } from "@/lib/client-payment-profile";
+import { buildClientPaymentProfile } from "@/lib/client-payment-profile";
 import PaymentProfileView from "@/components/financial-profile/PaymentProfileView";
 import ContractsProfileView from "@/components/financial-profile/ContractsProfileView";
-import { fetchClientContractsProfile, filterContractsByPeriod } from "@/lib/client-contracts-profile";
+import { buildClientContractsProfile, filterContractsByPeriod } from "@/lib/client-contracts-profile";
 import { Input } from "@/components/ui/input";
 import FinancialProfileView from "@/components/financial-profile/FinancialProfileView";
 
@@ -41,35 +43,26 @@ export default function ClientFinancialProfilePage() {
       return data;
     },
   });
-  const allContracts = useQuery({
-    queryKey: ["client-contracts-profile", clientId, "all"],
+  // Uma única busca alimenta as três abas; ciclos e períodos só recalculam em memória.
+  // gcTime 0: ao reabrir o perfil os dados são sempre buscados de novo.
+  const data = useQuery({
+    queryKey: ["client-profile-data", clientId],
     enabled: valid && !!client.data,
-    queryFn: () => fetchClientContractsProfile(clientId!),
+    gcTime: 0,
+    refetchOnMount: "always",
+    queryFn: () => fetchClientProfileData(clientId!),
   });
+  const derived = <T,>(fn: (d: ClientProfileData) => T) => ({ isError: data.isError, data: data.data ? fn(data.data) : undefined });
+  const allContracts = useMemo(() => derived((d) => buildClientContractsProfile(d)), [data.data, data.isError]);
   const cycle = cycleId ? allContracts.data?.cycles.find((c) => c.rootId === cycleId) : undefined;
   const loanIds = cycle?.loanIds;
-  const scopeReady = !cycleId || !!cycle || allContracts.isSuccess || allContracts.isError;
-  const scope = loanIds ? cycle!.rootId : "all";
-
-  const profile = useQuery({
-    queryKey: ["client-financial-profile", clientId, scope, periodKey],
-    placeholderData: (prev) => prev,
-    enabled: valid && !!client.data && scopeReady && !customInvalid,
-    queryFn: () => fetchClientFinancialProfile(clientId!, loanIds, period),
-  });
-
-  const payments = useQuery({
-    queryKey: ["client-payment-profile", clientId, scope, periodKey],
-    placeholderData: (prev) => prev,
-    enabled: valid && !!client.data && scopeReady && !customInvalid,
-    queryFn: () => fetchClientPaymentProfile(clientId!, loanIds, period),
-  });
-
-  const contracts = useQuery({
-    queryKey: ["client-contracts-profile", clientId, scope],
-    enabled: valid && !!client.data && scopeReady && !customInvalid,
-    queryFn: () => fetchClientContractsProfile(clientId!, loanIds),
-  });
+  const blocked = customInvalid;
+  const profile = useMemo(() => (blocked ? { isError: false, data: undefined } : derived((d) => buildClientFinancialProfile(d, loanIds, period))),
+    [data.data, data.isError, cycle?.rootId, periodKey, blocked]);
+  const payments = useMemo(() => (blocked ? { isError: false, data: undefined } : derived((d) => buildClientPaymentProfile(d, loanIds, period))),
+    [data.data, data.isError, cycle?.rootId, periodKey, blocked]);
+  const contracts = useMemo(() => (blocked ? { isError: false, data: undefined } : derived((d) => buildClientContractsProfile(d, loanIds))),
+    [data.data, data.isError, cycle?.rootId, blocked]);
 
   const back = () => (window.history.length > 1 ? navigate(-1) : navigate(`/clients/${clientId}`));
 
@@ -91,7 +84,7 @@ export default function ClientFinancialProfilePage() {
         <Card><CardContent className="p-4 text-sm text-muted-foreground">Cliente não encontrado ou sem permissão de acesso.</CardContent></Card>
       ) : client.isError || profile.isError ? (
         <Card><CardContent className="p-4 text-sm text-destructive">Não foi possível carregar o perfil financeiro. Tente novamente.</CardContent></Card>
-      ) : !profile.data ? (
+      ) : !profile.data && !customInvalid ? (
         <Card><CardContent className="p-4 text-sm text-muted-foreground">Calculando…</CardContent></Card>
       ) : (
         <>
