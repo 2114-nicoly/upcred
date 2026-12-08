@@ -2,6 +2,9 @@ import type { ClientFinancialProfile, Indicator } from "@/lib/client-financial-p
 import { formatCurrency } from "@/lib/loan-utils";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Info } from "lucide-react";
 
 const STATUS: Record<Indicator["status"], { label: string; cls: string }> = {
   completo: { label: "Completo", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" },
@@ -45,25 +48,50 @@ function Explain({ ind, kind }: { ind: Indicator; kind: "money" | "percent" }) {
   );
 }
 
-/** Percentual só é conclusivo quando capital, juros e o próprio percentual estão completos. */
-export function displayPercent(p: ClientFinancialProfile): string {
-  const ok = [p.capitalTotal, p.jurosRecebidos, p.percentualJuros].every((i) => i.status === "completo" && i.value !== null);
-  if (ok) return displayIndicator(p.percentualJuros, "percent");
-  const capOk = p.capitalTotal.status === "completo" && p.capitalTotal.value !== null;
-  const b = capOk && p.percentualJuros.min && p.percentualJuros.min > 0 ? displayBound(p.percentualJuros, "percent") : null;
-  return b ?? "Percentual inconclusivo";
+/** Uses the already-computed percentage; period amounts are not its accumulated basis. */
+export function interestPerHundred(p: ClientFinancialProfile, inPeriod = false): { value: number; minimum: boolean } | null {
+  const percent = p.percentualJuros;
+  const complete = percent.status === "completo" && percent.value !== null && Number.isFinite(percent.value)
+    && (inPeriod || [p.capitalTotal, p.jurosRecebidos].every((i) => i.status === "completo" && i.value !== null));
+  if (complete && percent.value !== null) return { value: percent.value, minimum: false };
+  const capitalComplete = inPeriod || (p.capitalTotal.status === "completo" && p.capitalTotal.value !== null);
+  if (capitalComplete && percent.status === "parcial" && percent.min != null && Number.isFinite(percent.min) && percent.min > 0) {
+    return { value: percent.min, minimum: true };
+  }
+  return null;
 }
 
-function Metric({ label, ind, kind = "money", testId, text }: { label: string; ind: Indicator; kind?: "money" | "percent"; testId: string; text?: string }) {
+export function displayPercent(p: ClientFinancialProfile, inPeriod = false): string {
+  const result = interestPerHundred(p, inPeriod);
+  return result ? `${result.minimum ? "No mínimo " : ""}${pctText(result.value)}` : "Percentual inconclusivo";
+}
+
+function Metric({ label, explanation, context, interpretation, ind, kind = "money", testId, text }: { label: string; explanation: string; context: string; interpretation?: string; ind: Indicator; kind?: "money" | "percent"; testId: string; text?: string }) {
   const s = STATUS[ind.status];
   return (
     <Card>
       <CardContent className="p-3">
         <div className="flex items-start justify-between gap-1">
-          <p className="text-[11px] leading-tight text-muted-foreground">{label}</p>
+          <div className="min-w-0 flex-1">
+            <p className="text-[11px] leading-tight text-muted-foreground">{label}</p>
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button type="button" variant="ghost" size="icon" className="mt-0.5 h-8 w-8 text-muted-foreground" aria-label={`Sobre ${label}`} title={`Sobre ${label}`}>
+                  <Info aria-hidden="true" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="max-w-[calc(100vw-2rem)] space-y-2 text-xs" align="start" collisionPadding={16}>
+                <p className="font-semibold">{label}</p>
+                <p>{explanation}</p>
+                <p className="text-muted-foreground">{context}</p>
+                <p className="text-muted-foreground">Se houver dados incompletos, o aviso do indicador explica a limitação. “No mínimo” é só o valor comprovado: o valor real pode ser maior.</p>
+              </PopoverContent>
+            </Popover>
+          </div>
           <Badge variant="outline" className={`px-1.5 py-0 text-[10px] ${s.cls}`}>{s.label}</Badge>
         </div>
         <p data-testid={testId} className="mt-1 text-base font-semibold tabular-nums">{text ?? displayBound(ind, kind) ?? displayIndicator(ind, kind)}</p>
+        {interpretation && <p className="mt-1 text-[11px] leading-snug text-muted-foreground">{interpretation}</p>}
         {ind.status !== "completo" && ind.notes.length > 0 && (
           <p className="mt-0.5 text-[10px] leading-tight text-muted-foreground">{ind.notes[0]}</p>
         )}
@@ -78,36 +106,43 @@ export default function FinancialProfileView({ profile: p, periodLabel, scopeLab
   const cap = p.capitalTotal, jur = p.jurosRecebidos;
   const known = cap.value !== null && jur.value !== null;
   const bothComplete = known && cap.status === "completo" && jur.status === "completo";
-  const max = known ? Math.max(cap.value!, jur.value!, 0.01) : 1;
-  const exceed = bothComplete && jur.value! > cap.value! ? Math.round((jur.value! - cap.value!) * 100) / 100 : 0;
+  const max = known ? Math.max(cap.value ?? 0, jur.value ?? 0, 0.01) : 1;
+  const exceed = bothComplete && cap.value !== null && jur.value !== null && jur.value > cap.value ? Math.round((jur.value - cap.value) * 100) / 100 : 0;
+  const scope = scopeLabel === "ciclo" ? "do ciclo selecionado" : "de todo o histórico deste cliente";
+  const moneyContext = periodLabel ? `Considera somente os valores de ${periodLabel}, dentro ${scope}, usando também os registros anteriores para identificar cada valor.` : `Considera os registros ${scope}.`;
+  const accumulatedContext = `É acumulado ${scope}, mesmo quando você escolhe um período. Não é calculado apenas com os valores do período.`;
+  const perHundred = interestPerHundred(p, !!periodLabel);
+  const interpretation = perHundred
+    ? `A cada R$ 100 emprestados, você recebeu ${perHundred.minimum ? "no mínimo " : ""}${formatCurrency(perHundred.value)} em juros.${periodLabel || scopeLabel === "ciclo" ? ` Esse valor considera o acumulado ${scope}.` : ""} Não é lucro líquido: despesas não foram descontadas.`
+    : undefined;
 
   return (
     <div className="space-y-3">
       {periodLabel && (
         <p data-testid="period-note" className="text-[11px] text-muted-foreground">
-          Movimentações de {periodLabel}, calculadas sobre todo o histórico anterior. Saldo devedor é o atual; o percentual é acumulado.
+          Valores de {periodLabel}, considerando também os registros anteriores. “Quanto ainda deve” mostra a dívida atual; o percentual de juros considera o acumulado {scope}.
         </p>
       )}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-        <Metric label={"Capital original emprestado" + sfx} ind={p.capitalOriginal} testId="m-capitalOriginal" />
-        <Metric label={"Capital adicional liberado" + sfx} ind={p.capitalAdicional} testId="m-capitalAdicional" />
-        <Metric label={"Capital total emprestado" + sfx} ind={p.capitalTotal} testId="m-capitalTotal" />
-        <Metric label={"Capital recuperado" + sfx} ind={p.capitalRecuperado} testId="m-capitalRecuperado" />
-        <Metric label={"Juros efetivamente recebidos" + sfx} ind={p.jurosRecebidos} testId="m-jurosRecebidos" />
-        <Metric label={"Multas recebidas" + sfx} ind={p.multasRecebidas} testId="m-multasRecebidas" />
-        <Metric label={"Total recebido" + sfx} ind={p.totalRecebido} testId="m-totalRecebido" />
-        <Metric label={periodLabel ? "Saldo devedor atual (hoje, fora do período)" : "Saldo devedor atual"} ind={p.saldoDevedor} testId="m-saldoDevedor" />
-        <Metric label={`Juros sobre o capital (acumulado do ${scopeLabel})`} ind={p.percentualJuros} kind="percent" testId="m-percentualJuros" text={displayPercent(p)} />
+        <Metric label={"Total dos empréstimos iniciais" + sfx} explanation="Soma do dinheiro emprestado no início de cada ciclo, sem os juros contratados. Por exemplo: dois empréstimos iniciais de R$ 500 somam R$ 1.000." context={moneyContext} ind={p.capitalOriginal} testId="m-capitalOriginal" />
+        <Metric label={"Dinheiro extra liberado nas renovações" + sfx} explanation="Dinheiro novo que o cliente recebeu ao renovar ou renegociar. Se uma dívida de R$ 600 passou para um novo contrato e o cliente recebeu mais R$ 200, só os R$ 200 entram aqui. A dívida transferida não é dinheiro novo." context={moneyContext} ind={p.capitalAdicional} testId="m-capitalAdicional" />
+        <Metric label={"Total emprestado" + sfx} explanation="Soma dos empréstimos iniciais com o dinheiro extra liberado depois. Não inclui juros contratados nem conta de novo a dívida transferida para outro contrato." context={moneyContext} ind={p.capitalTotal} testId="m-capitalTotal" />
+        <Metric label={"Dinheiro emprestado já recuperado" + sfx} explanation="Parte do que o cliente pagou que devolve o dinheiro emprestado. Não inclui juros nem multas. Uma dívida transferida para outro contrato não é dinheiro recuperado." context={moneyContext} ind={p.capitalRecuperado} testId="m-capitalRecuperado" />
+        <Metric label={"Juros já recebidos" + sfx} explanation="Parte dos pagamentos identificada como juros que você já recebeu. Juros apenas previstos no contrato não entram aqui. Não é lucro líquido: despesas não foram descontadas." context={moneyContext} ind={p.jurosRecebidos} testId="m-jurosRecebidos" />
+        <Metric label={"Multas já recebidas" + sfx} explanation="Soma das multas que o cliente pagou e que estão registradas no histórico. Multas apenas cobradas, mas ainda não pagas, não entram aqui." context={moneyContext} ind={p.multasRecebidas} testId="m-multasRecebidas" />
+        <Metric label={"Total pago pelo cliente" + sfx} explanation="Soma dos pagamentos recebidos, incluindo devolução do dinheiro emprestado, juros e multas. Descontos e dívidas transferidas para outro contrato não são pagamentos. Valores estornados não contam como recebidos." context={moneyContext} ind={p.totalRecebido} testId="m-totalRecebido" />
+        <Metric label={periodLabel ? "Quanto ainda deve (hoje, fora do período)" : "Quanto ainda deve"} explanation="Saldo que ainda falta pagar nos contratos ativos, conforme o saldo atual registrado. Não é apenas o dinheiro originalmente emprestado: pode incluir juros ainda devidos no contrato." context={`Mostra a dívida atual ${scope}, não a dívida em uma data passada. Multas pendentes são tratadas separadamente.`} ind={p.saldoDevedor} testId="m-saldoDevedor" />
+        <Metric label={`Juros recebidos sobre o total emprestado (acumulado do ${scopeLabel})`} explanation="Compara os juros já recebidos com todo o dinheiro emprestado. Por exemplo: R$ 200 de juros recebidos sobre R$ 1.000 emprestados são 20%, ou R$ 20 de juros a cada R$ 100 emprestados. Pode passar de 100%. Não representa lucro líquido, pois não desconta despesas." context={accumulatedContext} interpretation={interpretation} ind={p.percentualJuros} kind="percent" testId="m-percentualJuros" text={displayPercent(p, !!periodLabel)} />
       </div>
 
       <Card>
         <CardContent className="space-y-2 p-3">
-          <p className="text-sm font-semibold">Capital emprestado × juros recebidos{sfx}</p>
+          <p className="text-sm font-semibold">Total emprestado × juros já recebidos{sfx}</p>
           {!known ? (
             <p className="text-xs text-muted-foreground">Comparação indisponível: faltam dados no histórico.</p>
           ) : (
             <>
-              {[{ l: "Capital emprestado", v: cap.value!, c: "bg-primary" }, { l: "Juros recebidos", v: jur.value!, c: "bg-emerald-500" }].map((r) => (
+              {[{ l: "Total emprestado", v: cap.value ?? 0, c: "bg-primary" }, { l: "Juros já recebidos", v: jur.value ?? 0, c: "bg-emerald-500" }].map((r) => (
                 <div key={r.l}>
                   <div className="flex justify-between text-[11px]"><span>{r.l}</span><span className="tabular-nums">{formatCurrency(r.v)}</span></div>
                   <div className="h-2.5 overflow-hidden rounded-full bg-muted">
@@ -117,7 +152,7 @@ export default function FinancialProfileView({ profile: p, periodLabel, scopeLab
               ))}
               {exceed > 0 && !periodLabel && (
                 <p data-testid="exceed" className="rounded-md bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-700">
-                  Os juros recebidos superaram o capital emprestado em {formatCurrency(exceed)}.
+                  Os juros já recebidos superaram o total emprestado em {formatCurrency(exceed)}. Isso não representa lucro líquido.
                 </p>
               )}
               {!bothComplete && (

@@ -1,5 +1,10 @@
 # Pesquisa contínua
 
+# Linguagem do Resumo do Perfil Financeiro
+- [x] Renomear os nove indicadores e incluir explicações clicáveis, preservando cards e cálculos.
+- [x] Interpretar o percentual já calculado, diferenciando exato, mínimo e acumulado por ciclo/período.
+- [x] 32 testes passaram; nove explicações conferidas com dados reais em 1280, 575 e 360px, sem alteração de valores ou operações financeiras.
+
 # Atalho Renegociar na Rota
 - [x] Adicionar ao menu compartilhado de em dia/atrasados, abrir formulário existente uma vez e preservar data, filtros e caixa aberto.
 - [x] 24 testes passaram; os três passos e o retorno foram conferidos nos dois grupos, com contexto de trabalhador simulado na sessão autorizada e dados existentes; nenhuma operação financeira foi gravada.
