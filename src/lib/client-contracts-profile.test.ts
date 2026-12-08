@@ -1,0 +1,22 @@
+import { describe, it, expect } from "vitest";
+import { computeContractsProfile } from "./client-contracts-profile";
+const L = (id: string, o: any = {}) => ({ id, client_id: "c", amount: 1000, total_amount: 1200, status: "paid", created_at: `2026-01-0${o.d ?? 1}T00:00:00Z`, ...o });
+describe("contratos", () => {
+  it("separa renovação e renegociação sem contar absorvido como liberado", () => {
+    const p = computeContractsProfile("c",
+      [L("a"), L("b", { d: 2, renewed_from_loan_id: "a", amount: 1500 }), L("r", { d: 3, renewed_from_loan_id: "b", status: "open" }), L("x", { client_id: "outro" })],
+      [{ id: "e", event_type: "renovacao", loan_id: "b", amount_out: 500, metadata: { new_loan_id: "b", renew_paid_amount: 200 } }],
+      [{ original_loan_id: "b", new_loan_id: "r", released_to_client: 0, client_paid_amount: 0 }]);
+    expect([p.originals, p.renewals, p.renegotiations, p.active, p.settled]).toEqual([1, 1, 1, 1, 2]);
+    expect(p.cycles).toHaveLength(1);
+    const [, ren, neg] = p.cycles[0].ops;
+    expect([ren.kind, ren.released, ren.absorbed, ren.paid]).toEqual(["renovacao", 500, 1000, 200]);
+    expect([neg.kind, neg.released, neg.absorbed]).toEqual(["renegociacao", 0, 1000]);
+  });
+  it("sinaliza renovação sem registro sem inventar", () => {
+    const p = computeContractsProfile("c", [L("a"), L("b", { d: 2, renewed_from_loan_id: "a" })], [], []);
+    const op = p.cycles[0].ops[1];
+    expect([op.released, op.paid, op.absorbed]).toEqual([null, null, null]);
+    expect(op.notes.length).toBeGreaterThan(0);
+  });
+});

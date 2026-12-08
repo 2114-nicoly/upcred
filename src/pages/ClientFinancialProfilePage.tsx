@@ -8,6 +8,8 @@ import { fetchClientFinancialProfile } from "@/lib/client-financial-profile";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { fetchClientPaymentProfile } from "@/lib/client-payment-profile";
 import PaymentProfileView from "@/components/financial-profile/PaymentProfileView";
+import ContractsProfileView from "@/components/financial-profile/ContractsProfileView";
+import { fetchClientContractsProfile } from "@/lib/client-contracts-profile";
 import FinancialProfileView from "@/components/financial-profile/FinancialProfileView";
 
 export default function ClientFinancialProfilePage() {
@@ -36,6 +38,12 @@ export default function ClientFinancialProfilePage() {
     queryFn: () => fetchClientPaymentProfile(clientId!),
   });
 
+  const contracts = useQuery({
+    queryKey: ["client-contracts-profile", clientId],
+    enabled: valid && !!client.data,
+    queryFn: () => fetchClientContractsProfile(clientId!),
+  });
+
   const back = () => (window.history.length > 1 ? navigate(-1) : navigate(`/clients/${clientId}`));
 
   return (
@@ -60,9 +68,10 @@ export default function ClientFinancialProfilePage() {
         <Card><CardContent className="p-4 text-sm text-muted-foreground">Calculando…</CardContent></Card>
       ) : (
         <Tabs defaultValue="resumo">
-          <TabsList className="grid w-full grid-cols-2">
+          <TabsList className="grid w-full grid-cols-3">
             <TabsTrigger value="resumo">Resumo</TabsTrigger>
             <TabsTrigger value="pagamentos">Pagamentos</TabsTrigger>
+            <TabsTrigger value="contratos">Contratos</TabsTrigger>
           </TabsList>
           <TabsContent value="resumo">
             <FinancialProfileView profile={profile.data} />
@@ -74,6 +83,15 @@ export default function ClientFinancialProfilePage() {
               <Card><CardContent className="p-4 text-sm text-muted-foreground">Calculando…</CardContent></Card>
             ) : (
               <PaymentProfileView profile={payments.data} />
+            )}
+          </TabsContent>
+          <TabsContent value="contratos">
+            {contracts.isError ? (
+              <Card><CardContent className="p-4 text-sm text-destructive">Não foi possível carregar os contratos. Tente novamente.</CardContent></Card>
+            ) : !contracts.data ? (
+              <Card><CardContent className="p-4 text-sm text-muted-foreground">Calculando…</CardContent></Card>
+            ) : (
+              <ContractsProfileView profile={contracts.data} />
             )}
           </TabsContent>
         </Tabs>
