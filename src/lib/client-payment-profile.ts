@@ -21,7 +21,7 @@ import { profileEventsAt, profileToday } from "@/lib/profile-event-time";
 import { resolveInstallmentPaidDate } from "@/lib/installment-paid-date";
 import type { IndicatorStatus } from "@/lib/client-financial-profile";
 import { computeBehavioralPunctuality, type BehavioralObligation, type BehavioralPunctuality } from "./client-behavioral-punctuality";
-import { prepareProfileZero, trackedProfileData, validZeroDay, zeroCash, zeroCents, zeroDay } from "./client-profile-zero";
+import { prepareProfileZero, validZeroDay, zeroCash, zeroCents, zeroDay } from "./client-profile-zero";
 
 export interface PayLoan {
   id: string; client_id: string; status: string; payment_type: string; created_at: string;
@@ -50,6 +50,8 @@ export interface PaymentProfile {
   status: IndicatorStatus;
   notes: string[];
   behavioral?: BehavioralPunctuality;
+  /** Frozen fully paid installments; presumption only, never an assigned payment date. */
+  presumedInitialOnTime?: number;
 }
 
 const cents = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? Math.round(n * 100) : 0; };
@@ -188,7 +190,7 @@ export function stateAsOf(input: { loans: PayLoan[]; installments: PayInstallmen
 }
 
 export function buildClientPaymentProfile(data: ClientProfileData, loanIds?: string[], period?: { from: string; to: string }): PaymentProfile {
-  if (data.profileZero) data = trackedProfileData(data);
+  if (data.profileZero) return buildZeroPaymentProfile(data, loanIds, period);
   const { clientId } = data;
   const allLoans = data.loans as PayLoan[];
   const loans = loanIds ? allLoans.filter((l) => loanIds.includes(l.id)) : allLoans;
@@ -215,6 +217,9 @@ export function buildClientPaymentProfile(data: ClientProfileData, loanIds?: str
 function buildZeroPaymentProfile(data: ClientProfileData, loanIds?: string[], period?: { from: string; to: string }): PaymentProfile {
   const z = prepareProfileZero(data, loanIds), today = profileToday();
   const obligations: BehavioralObligation[] = [];
+  let presumedInitialOnTime = 0;
+  const includeInitial = (!period || period.from <= z.activation.financial_date)
+    && (!period || period.to >= z.activation.financial_date);
   const contracts = z.loans.map(l => {
     const frozen = z.initial.get(l.id);
     const schedule = frozen ? { complete: frozen.initial_condition.calendar_basis === "current_at_activation",
@@ -230,15 +235,23 @@ function buildZeroPaymentProfile(data: ClientProfileData, loanIds?: string[], pe
       const old = !!frozen && zeroDay(i.reference_due_date ?? i.due_date) <= z.activation.financial_date;
       const money = i.analytical_money;
       const paid = zeroCents(money?.paid_amount ?? i.paid_amount ?? 0);
+      const amount = zeroCents(money?.amount ?? i.amount);
       const reversedPaid = initialReversals.reduce((sum, e) => sum + (Array.isArray(e.metadata?.affected_installments) ? e.metadata.affected_installments : []).filter((a: any) => a.installment_id === i.id)
         .reduce((subtotal: number, a: any) => subtotal + (zeroCents(a.amount_applied) ?? 0), 0), 0);
-      // Frozen paid/partial state at activation is the initial condition, even without older financial detail.
-      const advanceProven = paid !== null;
+      // A paid snapshot is presumed punctual, without replaying dates or allocating its cash again.
+      if (frozen && i.status === "paid" && amount !== null && amount > 0 && !unprovenReversal && reversedPaid === 0) {
+        if (includeInitial) presumedInitialOnTime++;
+        continue;
+      }
+      // Frozen partial amounts are tied to this obligation, not fungible advance credits.
+      const remaining = zeroCents(money?.remaining_amount)
+        ?? (amount !== null && paid !== null && paid <= amount ? amount - paid : null);
       obligations.push({ id: i.id, contractId: l.id, dueDate: zeroDay(i.reference_due_date ?? i.due_date),
-        amount: frozen ? old ? ((zeroCents(money?.remaining_amount) ?? 0) + reversedPaid) / 100 : money?.amount : i.amount,
-        initialCovered: frozen && !old && advanceProven ? Math.max(0, (paid ?? 0) - reversedPaid) / 100 : 0,
+        amount: frozen && old ? remaining === null ? null : (remaining + reversedPaid) / 100 : amount === null ? null : amount / 100,
+        initialCovered: frozen && !old && paid !== null ? Math.max(0, paid - reversedPaid) / 100 : 0,
         excludeFromEvaluation: old, dateEvidence: schedule?.complete ? "audit" : "unproven",
-        amountProven: !!schedule?.complete && !unprovenReversal && reversedPaid <= (paid ?? 0) && (old || advanceProven) });
+        amountProven: !!schedule?.complete && !unprovenReversal && reversedPaid <= (paid ?? 0)
+          && (old ? remaining !== null : amount !== null && paid !== null && paid <= amount) });
     }
     const ending = z.events.find(e => (e.event_type === "renovacao" || e.event_type === "renegociacao") && e.metadata?.old_loan_id === l.id)
       ?? z.renegotiations.find(r => r.original_loan_id === l.id);
@@ -261,6 +274,10 @@ function buildZeroPaymentProfile(data: ClientProfileData, loanIds?: string[], pe
   });
   const b = computeBehavioralPunctuality({ clientId: data.clientId, today, asOf: period?.to, fromDate: period?.from,
     contracts, obligations, events });
+  b.evaluatedClosed += presumedInitialOnTime;
+  b.onTime += presumedInitialOnTime;
+  b.punctuality = b.evaluatedClosed ? Math.round(b.onTime * 10000 / b.evaluatedClosed) / 100 : null;
+  b.confidence = b.evaluatedClosed === 0 ? "indisponivel" : b.unknownClosed || b.coverageUnknown ? "parcial" : "completo";
   const evaluated = b.assessments.filter(a => a.confidence === "completo" && a.state !== "nao_encerrada");
   const late = evaluated.filter(a => a.state !== "cumprida_no_prazo");
   const recovered = late.filter(a => a.recoveredOn);
@@ -273,7 +290,8 @@ function buildZeroPaymentProfile(data: ClientProfileData, loanIds?: string[], pe
     partialPayments: { value: b.partialAtDue, status: b.confidence },
     overdueOpen: { count: open.length, amount: open.reduce((s, a) => s + (zeroCents(a.remainingSimulated) ?? 0), 0) / 100 },
     unknownPaidDate: b.unknownClosed, historicalUnknown: b.unknownClosed, status: b.confidence,
-    notes: [...b.notes, "Pontualidade independente após o Marco Zero; pendências anteriores não são penalizações."], behavioral: b };
+    notes: [...b.notes, "Pontualidade independente após o Marco Zero; pendências anteriores não são penalizações."],
+    presumedInitialOnTime, behavioral: b };
 }
 
 export async function fetchClientPaymentProfile(clientId: string, loanIds?: string[], period?: { from: string; to: string }): Promise<PaymentProfile> {

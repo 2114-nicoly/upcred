@@ -1,5 +1,9 @@
 # AGENTS.md
 
+<!-- LOVABLE:BEGIN -->
+- Activated payment profiles reuse frozen initial installments and the identity frontier in the behavioral builder; financial/contracts builders retain tracked full history, so initial presumptions never duplicate receipts or assign payment dates.
+<!-- LOVABLE:END -->
+
 ## Regras
 
 - Profile zero is analytical-only: freeze source identities under a write barrier, activate explicitly and immutably, with no operational writers or implicit activation. Preserve raw values; project cents by cumulative boundaries, require cash evidence for initial splits, and exclude pre-zero behavior.

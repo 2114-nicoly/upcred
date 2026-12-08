@@ -1,3 +1,7 @@
+# Pontualidade inicial presumida
+- [x] Reutilizar a fotografia e o simulador, presumir parcelas inicialmente quitadas e preservar parciais/pendências sem penalização anterior; aviso discreto sem atribuir datas antigas.
+- [x] 17 testes novos; suíte completa com 730 aprovados e 5 ignorados por dependências externas. Acumulado, filtros, estornos, novos contratos, escopos e funções financeiras preservadas. Compilação aprovada; conferência em tela com cliente real indisponível porque não há conta correspondente à sessão solicitada. Nenhuma mudança em ativações ou dados operacionais.
+
 # Marco Zero — remoção dos impedimentos
 - [x] Contexto analítico por cliente autorizado disponível aos trabalhadores/administradores, sem expor manifesto ou evidências não autorizadas; ativação permanece administrativa.
 - [x] Observador INSERT captura referências imutáveis dos novos contratos/sucessores em tabela analítica; reutiliza projeção existente, sem alterar fontes ou funções operacionais.
