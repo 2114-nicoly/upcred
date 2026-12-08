@@ -1,5 +1,10 @@
 # Pesquisa contínua
 
+# Visual móvel do Resumo
+- [x] Destacar quatro cards, posicionar juros/comparação abaixo e reunir os outros indicadores em linhas.
+- [x] Remover etiquetas Completo, mantendo avisos e todas as explicações.
+- [x] 15 testes passaram; nove indicadores e explicações conferidos em 360, 575 e 1280px, com valores preservados e seção sobre os dados acessível.
+
 # Linguagem do Resumo do Perfil Financeiro
 - [x] Renomear os nove indicadores e incluir explicações clicáveis, preservando cards e cálculos.
 - [x] Interpretar o percentual já calculado, diferenciando exato, mínimo e acumulado por ciclo/período.

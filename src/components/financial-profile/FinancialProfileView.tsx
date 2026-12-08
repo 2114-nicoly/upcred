@@ -66,17 +66,16 @@ export function displayPercent(p: ClientFinancialProfile, inPeriod = false): str
   return result ? `${result.minimum ? "No mínimo " : ""}${pctText(result.value)}` : "Percentual inconclusivo";
 }
 
-function Metric({ label, explanation, context, interpretation, ind, kind = "money", testId, text }: { label: string; explanation: string; context: string; interpretation?: string; ind: Indicator; kind?: "money" | "percent"; testId: string; text?: string }) {
+function Metric({ label, explanation, context, interpretation, ind, kind = "money", testId, text, layout = "card" }: { label: string; explanation: string; context: string; interpretation?: string; ind: Indicator; kind?: "money" | "percent"; testId: string; text?: string; layout?: "card" | "row" | "plain" }) {
   const s = STATUS[ind.status];
-  return (
-    <Card>
-      <CardContent className="p-3">
-        <div className="flex items-start justify-between gap-1">
-          <div className="min-w-0 flex-1">
-            <p className="text-[11px] leading-tight text-muted-foreground">{label}</p>
+  const content = (
+      <div className={layout === "row" ? "grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-start gap-x-3 gap-y-1 py-2.5" : "min-w-0"}>
+        <div className="min-w-0">
+          <div className="flex min-w-0 items-start gap-1">
+            <p className="min-w-0 flex-1 text-xs leading-snug text-muted-foreground">{label}</p>
             <Popover>
               <PopoverTrigger asChild>
-                <Button type="button" variant="ghost" size="icon" className="mt-0.5 h-8 w-8 text-muted-foreground" aria-label={`Sobre ${label}`} title={`Sobre ${label}`}>
+                <Button type="button" variant="ghost" size="icon" className="-mt-1 h-8 w-8 shrink-0 text-muted-foreground" aria-label={`Sobre ${label}`} title={`Sobre ${label}`}>
                   <Info aria-hidden="true" />
                 </Button>
               </PopoverTrigger>
@@ -88,17 +87,17 @@ function Metric({ label, explanation, context, interpretation, ind, kind = "mone
               </PopoverContent>
             </Popover>
           </div>
-          <Badge variant="outline" className={`px-1.5 py-0 text-[10px] ${s.cls}`}>{s.label}</Badge>
+          {ind.status !== "completo" && <Badge variant="outline" className={`px-1.5 py-0 text-[10px] ${s.cls}`}>{s.label}</Badge>}
         </div>
-        <p data-testid={testId} className="mt-1 text-base font-semibold tabular-nums">{text ?? displayBound(ind, kind) ?? displayIndicator(ind, kind)}</p>
-        {interpretation && <p className="mt-1 text-[11px] leading-snug text-muted-foreground">{interpretation}</p>}
+        <p data-testid={testId} className={layout === "row" ? "min-w-0 break-words text-right text-sm font-semibold tabular-nums" : "mt-1 break-words text-lg font-semibold tabular-nums"}>{text ?? displayBound(ind, kind) ?? displayIndicator(ind, kind)}</p>
+        {interpretation && <p className="mt-1 text-xs leading-snug text-muted-foreground">{interpretation}</p>}
         {ind.status !== "completo" && ind.notes.length > 0 && (
-          <p className="mt-0.5 text-[10px] leading-tight text-muted-foreground">{ind.notes[0]}</p>
+          <p className="col-span-2 mt-0.5 text-[11px] leading-snug text-muted-foreground">{ind.notes[0]}</p>
         )}
-        {(kind === "money" || text === undefined || /No mínimo/.test(text)) && <Explain ind={ind} kind={kind} />}
-      </CardContent>
-    </Card>
+        {(kind === "money" || text === undefined || /No mínimo/.test(text)) && <div className="col-span-2"><Explain ind={ind} kind={kind} /></div>}
+      </div>
   );
+  return layout === "card" ? <Card><CardContent className="p-3">{content}</CardContent></Card> : content;
 }
 
 export default function FinancialProfileView({ profile: p, periodLabel, scopeLabel = "histórico" }: { profile: ClientFinancialProfile; periodLabel?: string; scopeLabel?: string }) {
@@ -123,21 +122,18 @@ export default function FinancialProfileView({ profile: p, periodLabel, scopeLab
           Valores de {periodLabel}, considerando também os registros anteriores. “Quanto ainda deve” mostra a dívida atual; o percentual de juros considera o acumulado {scope}.
         </p>
       )}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-        <Metric label={"Total dos empréstimos iniciais" + sfx} explanation="Soma do dinheiro emprestado no início de cada ciclo, sem os juros contratados. Por exemplo: dois empréstimos iniciais de R$ 500 somam R$ 1.000." context={moneyContext} ind={p.capitalOriginal} testId="m-capitalOriginal" />
-        <Metric label={"Dinheiro extra liberado nas renovações" + sfx} explanation="Dinheiro novo que o cliente recebeu ao renovar ou renegociar. Se uma dívida de R$ 600 passou para um novo contrato e o cliente recebeu mais R$ 200, só os R$ 200 entram aqui. A dívida transferida não é dinheiro novo." context={moneyContext} ind={p.capitalAdicional} testId="m-capitalAdicional" />
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Metric label={"Total emprestado" + sfx} explanation="Soma dos empréstimos iniciais com o dinheiro extra liberado depois. Não inclui juros contratados nem conta de novo a dívida transferida para outro contrato." context={moneyContext} ind={p.capitalTotal} testId="m-capitalTotal" />
-        <Metric label={"Dinheiro emprestado já recuperado" + sfx} explanation="Parte do que o cliente pagou que devolve o dinheiro emprestado. Não inclui juros nem multas. Uma dívida transferida para outro contrato não é dinheiro recuperado." context={moneyContext} ind={p.capitalRecuperado} testId="m-capitalRecuperado" />
-        <Metric label={"Juros já recebidos" + sfx} explanation="Parte dos pagamentos identificada como juros que você já recebeu. Juros apenas previstos no contrato não entram aqui. Não é lucro líquido: despesas não foram descontadas." context={moneyContext} ind={p.jurosRecebidos} testId="m-jurosRecebidos" />
-        <Metric label={"Multas já recebidas" + sfx} explanation="Soma das multas que o cliente pagou e que estão registradas no histórico. Multas apenas cobradas, mas ainda não pagas, não entram aqui." context={moneyContext} ind={p.multasRecebidas} testId="m-multasRecebidas" />
         <Metric label={"Total pago pelo cliente" + sfx} explanation="Soma dos pagamentos recebidos, incluindo devolução do dinheiro emprestado, juros e multas. Descontos e dívidas transferidas para outro contrato não são pagamentos. Valores estornados não contam como recebidos." context={moneyContext} ind={p.totalRecebido} testId="m-totalRecebido" />
+        <Metric label={"Juros já recebidos" + sfx} explanation="Parte dos pagamentos identificada como juros que você já recebeu. Juros apenas previstos no contrato não entram aqui. Não é lucro líquido: despesas não foram descontadas." context={moneyContext} ind={p.jurosRecebidos} testId="m-jurosRecebidos" />
         <Metric label={periodLabel ? "Quanto ainda deve (hoje, fora do período)" : "Quanto ainda deve"} explanation="Saldo que ainda falta pagar nos contratos ativos, conforme o saldo atual registrado. Não é apenas o dinheiro originalmente emprestado: pode incluir juros ainda devidos no contrato." context={`Mostra a dívida atual ${scope}, não a dívida em uma data passada. Multas pendentes são tratadas separadamente.`} ind={p.saldoDevedor} testId="m-saldoDevedor" />
-        <Metric label={`Juros recebidos sobre o total emprestado (acumulado do ${scopeLabel})`} explanation="Compara os juros já recebidos com todo o dinheiro emprestado. Por exemplo: R$ 200 de juros recebidos sobre R$ 1.000 emprestados são 20%, ou R$ 20 de juros a cada R$ 100 emprestados. Pode passar de 100%. Não representa lucro líquido, pois não desconta despesas." context={accumulatedContext} interpretation={interpretation} ind={p.percentualJuros} kind="percent" testId="m-percentualJuros" text={displayPercent(p, !!periodLabel)} />
       </div>
 
-      <Card>
-        <CardContent className="space-y-2 p-3">
-          <p className="text-sm font-semibold">Total emprestado × juros já recebidos{sfx}</p>
+      <section className="space-y-3 border-y py-3" aria-label="Juros e comparação">
+        <Metric layout="plain" label={`Juros recebidos sobre o total emprestado (acumulado do ${scopeLabel})`} explanation="Compara os juros já recebidos com todo o dinheiro emprestado. Por exemplo: R$ 200 de juros recebidos sobre R$ 1.000 emprestados são 20%, ou R$ 20 de juros a cada R$ 100 emprestados. Pode passar de 100%. Não representa lucro líquido, pois não desconta despesas." context={accumulatedContext} interpretation={interpretation} ind={p.percentualJuros} kind="percent" testId="m-percentualJuros" text={displayPercent(p, !!periodLabel)} />
+
+        <div className="space-y-2">
+          <p className="text-xs font-semibold">Total emprestado × juros já recebidos{sfx}</p>
           {!known ? (
             <p className="text-xs text-muted-foreground">Comparação indisponível: faltam dados no histórico.</p>
           ) : (
@@ -160,8 +156,18 @@ export default function FinancialProfileView({ profile: p, periodLabel, scopeLab
               )}
             </>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </section>
+
+      <section aria-labelledby="financial-detail-heading">
+        <h2 id="financial-detail-heading" className="text-sm font-semibold">Detalhamento financeiro</h2>
+        <div className="mt-1 divide-y">
+        <Metric layout="row" label={"Total dos empréstimos iniciais" + sfx} explanation="Soma do dinheiro emprestado no início de cada ciclo, sem os juros contratados. Por exemplo: dois empréstimos iniciais de R$ 500 somam R$ 1.000." context={moneyContext} ind={p.capitalOriginal} testId="m-capitalOriginal" />
+        <Metric layout="row" label={"Dinheiro extra liberado nas renovações" + sfx} explanation="Dinheiro novo que o cliente recebeu ao renovar ou renegociar. Se uma dívida de R$ 600 passou para um novo contrato e o cliente recebeu mais R$ 200, só os R$ 200 entram aqui. A dívida transferida não é dinheiro novo." context={moneyContext} ind={p.capitalAdicional} testId="m-capitalAdicional" />
+        <Metric layout="row" label={"Dinheiro emprestado já recuperado" + sfx} explanation="Parte do que o cliente pagou que devolve o dinheiro emprestado. Não inclui juros nem multas. Uma dívida transferida para outro contrato não é dinheiro recuperado." context={moneyContext} ind={p.capitalRecuperado} testId="m-capitalRecuperado" />
+        <Metric layout="row" label={"Multas já recebidas" + sfx} explanation="Soma das multas que o cliente pagou e que estão registradas no histórico. Multas apenas cobradas, mas ainda não pagas, não entram aqui." context={moneyContext} ind={p.multasRecebidas} testId="m-multasRecebidas" />
+        </div>
+      </section>
       <p className="text-[10px] text-muted-foreground">* Valor parcial: o histórico não tem todos os dados necessários; o valor real pode ser maior.</p>
     </div>
   );
