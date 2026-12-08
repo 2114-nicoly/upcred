@@ -29,6 +29,13 @@
       "when": 1796711769755,
       "tag": "0003_profile_zero_access_and_evidence",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796713111136,
+      "tag": "0004_profile_zero_initial_analytical_cents",
+      "breakpoints": true
     }
   ]
 }

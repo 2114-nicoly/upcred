@@ -2,7 +2,7 @@
 
 ## Regras
 
-- Profile zero infrastructure is analytical-only: freeze source identities under a write barrier, never timestamps alone; activation is explicit and immutable, with no operational writers or UI integration.
+- Profile zero is analytical-only: freeze source identities under a write barrier, activate explicitly and immutably, with no operational writers or UI integration. Preserve raw values; project cents by cumulative boundaries, require cash evidence for initial splits, and exclude pre-zero behavior.
 
 - Renewal affordability uses the locked current cash balance plus actual renewal receipts minus released cash; defer movement synchronization until the transaction is complete and skip redundant balance writes so historical daily balances never decide affordability.
 

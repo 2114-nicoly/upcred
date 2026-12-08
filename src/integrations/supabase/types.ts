@@ -2607,6 +2607,10 @@ export type Database = {
         Args: { p_cash_date: string; p_worker_id?: string }
         Returns: string
       }
+      profile_zero_initial_base: {
+        Args: { p_cash_proven: boolean; p_installments: Json; p_loan: Json }
+        Returns: Json
+      }
       profile_zero_json_money: { Args: { v: Json }; Returns: number }
       reconcile_legacy_open_cash: { Args: { p_limit?: number }; Returns: Json }
       redact_old_credentials_log: {

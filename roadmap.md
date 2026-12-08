@@ -1,9 +1,14 @@
 # Pesquisa contínua
 
+# Marco Zero — ajuste da condição inicial
+- [x] Reaproveitar captura e evidências existentes, projetar centavos sem alterar fontes e iniciar comportamento sem penalização anterior; nenhuma nova tabela ou integração visual.
+- [x] 54 testes pertinentes passaram, incluindo concorrência, 98 parcelas e consolidações dos quatro contratos reais; suíte: 681 aprovados, 3 ignorados. Alteração aplicada e tabelas reais confirmadas vazias.
+- [x] Divisões sem prova permanecem desconhecidas; divergências são sinalizadas, sem compensações. Nenhuma ativação ou alteração financeira operacional.
+
 # Marco Zero — infraestrutura analítica somente
 - [x] Duas tabelas imutáveis e função administrativa preparada, não executada em dados reais; captura atômica e fronteira por identidade.
 - [x] 37 testes novos, incluindo sessões PostgreSQL independentes; suíte completa: 664 aprovados e 3 ignorados. Tabelas reais confirmadas vazias.
-- [x] Limitações: 4 contratos ativos e 98 parcelas possuem frações de centavo e impedem captura nas empresas afetadas; ativação futura usa barreira global temporária, sem escritores operacionais. Demais etapas e ativação exigem nova autorização.
+- [x] Frações dos 4 contratos ativos e 98 parcelas deixam de bloquear a captura com a projeção analítica; valores brutos preservados. Ativação futura mantém barreira global temporária; demais etapas e ativação exigem nova autorização.
 
 # Análise independente de pontualidade (isolada)
 - [x] Criar função pura com evidências explícitas, atribuição simulada por vencimento e estornos temporais, sem integração operacional ou visual.
