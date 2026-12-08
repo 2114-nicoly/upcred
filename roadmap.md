@@ -1,5 +1,10 @@
 # Pesquisa contínua
 
+# Apresentação de Contratos no Perfil
+- [x] Destacar início e quantidades, incluir explicações e linha do tempo expansível por ciclo.
+- [x] Distinguir dinheiro pago, extra liberado e saldo transferido, preservando detalhes e avisos.
+- [x] 9 testes passaram; ciclos, operações, explicações e valores conferidos em 360, 576 e 1280px; filtro de outubro manteve apenas a renovação correspondente.
+
 # Apresentação de Pagamentos no Perfil
 - [x] Destacar pontualidade e atrasos, reunir demais indicadores em linhas e preservar valores/avisos.
 - [x] Incluir explicações e identificar situação atual ou final do período, sem mudar filtros ou cálculos.
