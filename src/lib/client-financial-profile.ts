@@ -26,6 +26,13 @@ export interface Indicator {
   value: number | null;
   status: IndicatorStatus;
   notes: string[];
+  /**
+   * Limites comprováveis quando o valor é parcial (juros, capital recuperado;
+   * no percentual só `min`). Cada um é um limite próprio: o mínimo de juros e
+   * o mínimo de capital não se somam como valores exatos.
+   */
+  min?: number | null;
+  max?: number | null;
 }
 
 export interface ProfileLoan {
@@ -216,6 +223,46 @@ export function computeClientFinancialProfile(input: ClientFinancialInput, opts:
   // ---- Juros-primeiro com herança de principal pendente na cadeia
   let interest = 0, capRec = 0, splitPartial = capAddUnknown, reconstructed = 0;
   const state = new Map<string, { ok: boolean; capBase: number; capRec: number }>();
+  // Limites por contrato (centavos): base de capital [bLo,bHi] e capital recuperado [cLo,cHi].
+  type Bounds = { bLo: number; bHi: number; cLo: number; cHi: number };
+  const bounds = new Map<string, Bounds | null>();
+  let iMinP = 0, iMaxP = 0, cMinP = 0, cMaxP = 0, maxUnknown = false, boundedLoans = 0;
+  /**
+   * Limites de um contrato sem divisão exata. Pagamentos registrados no app
+   * seguem juros-primeiro; com valor anterior à importação a ordem é
+   * desconhecida e só valem os limites sem ordem.
+   */
+  const partialBounds = (l: ProfileLoan, total: number | null, amount: number | null, cash: number): Bounds | null => {
+    if (total === null || amount === null || Number.isNaN(cash) || total < amount) return null;
+    let bLo = amount, bHi = amount;
+    const reneg = renegByNew.get(l.id);
+    const parentId = reneg?.original_loan_id ?? l.renewed_from_loan_id ?? null;
+    if (parentId) {
+      const rel = released.get(l.id) ?? null;
+      if (rel === null) return null;
+      if (rel < amount) {
+        const pb = bounds.get(parentId);
+        if (!pb) return null;
+        const absorbed = amount - rel;
+        const pendLo = Math.max(0, pb.bLo - pb.cHi), pendHi = Math.max(0, pb.bHi - pb.cLo);
+        bLo = rel + Math.min(absorbed, pendLo); bHi = rel + Math.min(absorbed, pendHi);
+      }
+    }
+    if (bLo > total) return null;
+    bHi = Math.min(bHi, total);
+    const R = Math.min((prepaidCents.get(l.id) ?? 0) + cash, total);
+    let iLo: number, iHi: number, cLo: number, cHi: number;
+    if (!prepaidLoans.has(l.id)) {
+      iLo = Math.min(R, total - bHi); iHi = Math.min(R, total - bLo);
+      cLo = Math.min(R - Math.min(R, total - bLo), bLo); cHi = Math.min(R - Math.min(R, total - bHi), bHi);
+    } else {
+      iLo = Math.max(0, R - bHi); iHi = Math.min(R, total - bLo);
+      cLo = Math.max(0, R - (total - bLo)); cHi = Math.min(R, bHi);
+    }
+    iMinP += iLo; iMaxP += iHi; cMinP += cLo; cMaxP += cHi; boundedLoans++;
+    return { bLo, bHi, cLo, cHi };
+  };
+
   for (const l of loans) {
     const total = toCents(l.total_amount);
     const amount = toCents(l.amount);
@@ -231,6 +278,7 @@ export function computeClientFinancialProfile(input: ClientFinancialInput, opts:
       if (!child || (childRel !== null && childAmt !== null && childRel >= childAmt)) {
         interest += total - amount; capRec += amount;
         state.set(l.id, { ok: true, capBase: amount, capRec: amount });
+        bounds.set(l.id, { bLo: amount, bHi: amount, cLo: amount, cHi: amount });
         reconstructed++;
         continue;
       }
@@ -254,6 +302,9 @@ export function computeClientFinancialProfile(input: ClientFinancialInput, opts:
     if (!ok || Number.isNaN(cash) || capBase > (total as number)) {
       state.set(l.id, { ok: false, capBase: 0, capRec: 0 });
       splitPartial = true;
+      const b = partialBounds(l, total, amount, cash);
+      bounds.set(l.id, b);
+      if (!b) maxUnknown = true;
       continue;
     }
     const interestBase = (total as number) - capBase;
@@ -261,6 +312,7 @@ export function computeClientFinancialProfile(input: ClientFinancialInput, opts:
     const c = Math.min(cash - i, capBase);
     interest += i; capRec += c;
     state.set(l.id, { ok: true, capBase, capRec: c });
+    bounds.set(l.id, { bLo: capBase, bHi: capBase, cLo: c, cHi: c });
   }
   if (!splitPartial) n.split.delete("Valor pago antes da importação sem divisão entre juros e capital.");
   if (reconstructed) n.split.add(`${reconstructed} contrato(s) importado(s) quitado(s) em dinheiro: juros = total contratado − principal.`);
@@ -285,14 +337,20 @@ export function computeClientFinancialProfile(input: ClientFinancialInput, opts:
   const pctInd: Indicator = pct === null
     ? { value: null, status: "indisponivel", notes: ["Sem capital emprestado."] }
     : { value: pct, status: pctPartial ? "parcial" : "completo", notes: [...n.split] };
+  const capComplete = !capAddUnknown && n.capOrig.size === 0;
+  const withBounds = (ind: Indicator, exact: number, lo: number, hi: number): Indicator =>
+    ind.status !== "parcial" || !boundedLoans ? ind
+      : { ...ind, min: fromCents(exact + lo), max: maxUnknown ? null : fromCents(exact + hi) };
+  if (pctPartial && pct !== null && capComplete && boundedLoans)
+    pctInd.min = Math.round(((interest + iMinP) / capTotal) * 10000) / 100;
 
   return {
     clientId,
     capitalOriginal: make(capOrig, n.capOrig.size > 0, n.capOrig),
     capitalAdicional: make(capAdd, capAddUnknown, n.capAdd),
     capitalTotal: make(capTotal, capAddUnknown || n.capOrig.size > 0, new Set([...n.capOrig, ...n.capAdd])),
-    capitalRecuperado: make(capRec, splitPartial, n.split),
-    jurosRecebidos: make(interest, splitPartial, n.split),
+    capitalRecuperado: withBounds(make(capRec, splitPartial, n.split), capRec, cMinP, cMaxP),
+    jurosRecebidos: withBounds(make(interest, splitPartial, n.split), interest, iMinP, iMaxP),
     multasRecebidas: make(penalties, true, n.penalty),
     totalRecebido: make(received + penalties, receivedPartial, n.received),
     saldoDevedor: make(balance, false, n.balance),
