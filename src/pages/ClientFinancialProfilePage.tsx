@@ -14,6 +14,8 @@ import PaymentProfileView from "@/components/financial-profile/PaymentProfileVie
 import ContractsProfileView from "@/components/financial-profile/ContractsProfileView";
 import { buildClientContractsProfile, filterContractsByPeriod } from "@/lib/client-contracts-profile";
 import { Input } from "@/components/ui/input";
+import DataCoverageSection from "@/components/financial-profile/DataCoverageSection";
+import { computeDataCoverage } from "@/lib/client-data-coverage";
 import FinancialProfileView from "@/components/financial-profile/FinancialProfileView";
 
 export default function ClientFinancialProfilePage() {
@@ -61,6 +63,7 @@ export default function ClientFinancialProfilePage() {
     [data.data, data.isError, cycle?.rootId, periodKey, blocked]);
   const payments = useMemo(() => (blocked ? { isError: false, data: undefined } : derived((d) => buildClientPaymentProfile(d, loanIds, period))),
     [data.data, data.isError, cycle?.rootId, periodKey, blocked]);
+  const coverage = useMemo(() => (data.data ? computeDataCoverage(data.data, loanIds) : undefined), [data.data, cycle?.rootId]);
   const contracts = useMemo(() => (blocked ? { isError: false, data: undefined } : derived((d) => buildClientContractsProfile(d, loanIds))),
     [data.data, data.isError, cycle?.rootId, blocked]);
 
@@ -119,6 +122,7 @@ export default function ClientFinancialProfilePage() {
             {cycle && !!profile.data?.unlinkedPayments && <p data-testid="unlinked-note" className="text-[11px] text-muted-foreground">{profile.data.unlinkedPayments} pagamento(s) do cliente sem contrato vinculado ficaram fora deste ciclo.</p>}
           </div>
         )}
+        {coverage && <DataCoverageSection coverage={coverage} scopeLabel={cycle ? "ciclo" : "histórico"} />}
         {customInvalid ? null : <Tabs defaultValue="resumo">
           <TabsList className="grid w-full grid-cols-3">
             <TabsTrigger value="resumo">Resumo</TabsTrigger>
