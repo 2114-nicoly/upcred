@@ -1,121 +1,96 @@
-## Melhorias na área do trabalhador (UpCred)
+# Marco Zero permanente do Perfil Financeiro
 
-Escopo: melhorias de UX, textos, confirmações, anexos e persistência de rascunhos. Sem redesenhar layout. Mobile-first.
+## Objetivo e limite
+Acompanhar clientes permanentemente a partir da ativação, abandonando a reconstrução dos resultados anteriores. **Nesta etapa, somente planejar: não implementar nem ativar.** Rota do Dia, distribuição financeira dos pagamentos, caixa, parcelas, saldos e operações ficam integralmente fora da alteração.
 
----
+## Diagnóstico do código atual
+- `fetchClientProfileData` já faz uma busca compartilhada e paginada para as três abas; pode ser reutilizado.
+- Resumo reconstrói origens/importações/antecessores; cortar eventos por data não cria base inicial segura.
+- Contratos usa antecessores; filtrar por ativos faria quitados desaparecerem.
+- Pagamentos usa distribuição real; `computeBehavioralPunctuality` permanece isolada e precisa aceitar base inicial, em vez de exigir cobertura desde a origem.
+- `profileEventsAt` já oferece a regra temporal compartilhada para estornos.
 
-### 1. Dashboard de produção do trabalhador
+**Recomendação:** fotografia permanente + interpretação comum às três abas.
 
-Adicionar bloco de indicadores no topo da **Rota do Dia** (`DailyCashPage.tsx` ou `TodayPage.tsx` — verificar qual é o painel inicial do trabalhador) usando dados já carregados:
+## 1. Ativação e fotografia inicial
+Início único com data local, instante e versão, fixado na ativação autorizada; não nesta conversa/primeira abertura.
 
-- Clientes tratados / pagos / não pagos / pendentes restantes
-- Total recebido (cash_movements `recebimento_normal`)
-- Total liberado em empréstimos (cash_movements `emprestimo_liberado`)
-- Multas recebidas (cash_movements `recebimento_multa`)
-- Saldo esperado do dia (de `daily_cash.expected_closing_balance`)
-- Badge "Caixa aberto/fechado"
+Guardar exclusivamente para análise:
+- Contratos com status `open`/`overdue` na ativação, identificados por cliente/empresa/trabalhador. Saldo inconsistente gera aviso, nunca correção ou exclusão silenciosa.
+- `remaining_balance` inicial, valores contratuais vigentes e composição pendente de juros/capital **somente se comprovável sem reconstrução antiga**; caso contrário, divisão desconhecida.
+- Calendário disponível, datas originais comprovadas, valores vigentes, condição parcial/quitada das parcelas e evidência utilizada. Uma fotografia atual não prova calendário original desconhecido.
+- Data/vínculo do contrato e fronteira inequívoca das operações incorporadas, inclusive no dia da ativação.
 
-Grid 2 colunas mobile, cards compactos com semantic tokens.
+Fotografia imutável, sem movimentar dinheiro/alterar saldos, recapturar ou duplicar a base.
 
-### 2. Padronização de nomes (i18n leve)
+## 2. Contratos acompanhados permanentemente
+- Incluir contratos fotografados e contratos efetivamente registrados depois da ativação, mesmo com data financeira retroativa ou atualmente encerrados.
+- Renovações/renegociações posteriores continuam pelo vínculo explícito. O primeiro contrato acompanhado vira a raiz analítica do ciclo; antecessores anteriores não contribuem para indicadores.
+- Novos empréstimos independentes iniciam ciclos; clientes novos começam no primeiro empréstimo.
+- Quitados, renovados, renegociados e cancelados acompanhados permanecem identificáveis na linha do tempo; seus efeitos financeiros seguem os registros existentes.
+- Encerrados antes da ativação ficam fora das três abas e dos filtros, mas não são apagados. Não reclassificar um sucessor antigo como dinheiro novo.
+- Manter ciclos estáveis ao filtrar; inclusão não depende do status atual.
 
-Renomear labels em `AppLayout.tsx`, `Breadcrumb.tsx`, menus e títulos de página:
+## 3. Resumo: dívida inicial ≠ dinheiro novo
+Separar claramente:
+- **Dívida no início do acompanhamento:** fotografia, podendo conter juros; não é dinheiro novo nem recebimento.
+- **Total emprestado desde o início:** novos empréstimos + dinheiro adicional efetivamente liberado em renovações/renegociações posteriores.
+- **Total pago, juros e multas desde o início:** recebimentos posteriores. Não incluir pré-pagamentos importados, absorção, descontos ou juros apenas contratados.
+- **Dinheiro emprestado recuperado desde o início:** somente a parte identificável dos recebimentos posteriores.
+- **Quanto ainda deve:** saldo atual dos contratos acompanhados, explicitamente fora do período histórico, sem calcular ou gravar saldo alternativo no empréstimo.
 
-- "Rota" → "Rota do Dia"
-- "Geral" / "Caixa" → "Caixa do Dia"
-- "Histórico" → "Histórico do Caixa"
-- "Relatório" → "Relatório Diário"
+Reutilizar juros-primeiro com base conhecida; nos contratos iniciais, partir da base capturada sem antecessores. Absorção transfere a base uma vez, sem gerar capital/recebimento. Base desconhecida propaga confiança parcial/indisponível.
 
-Apenas labels visuais, sem renomear rotas/arquivos.
+**Percentual e comparação:** juros recebidos de dívidas antigas não podem ser divididos apenas pelo dinheiro novo. Recomendo uma base comparável nomeada **capital pendente inicial comprovado + dinheiro novo emprestado**, distinta de dívida inicial e de “Total emprestado desde o início”. Sem capital inicial comprovado, o percentual do ciclo misto fica inconclusivo; mínimos/máximos apenas quando demonstráveis. Ciclos inteiramente novos mantêm a comparação usual. Reutilizar o gráfico, sem duplicá-lo.
 
-### 3. Estados vazios profissionais
+## 4. Pagamentos: pontualidade independente
+Adaptar a função isolada existente para receber condição inicial explícita, mantendo toda a simulação em memória:
+- Vencimentos anteriores não entram no percentual ou na contagem de impontualidade. Pendências anteriores aparecem como **já existentes no início**, sem alterar suas datas.
+- Elas podem receber excedentes depois da obrigação do dia, em ordem antiga; não podem consumir primeiro o pagamento do dia nem virar antecipação futura.
+- Obrigações futuras já cobertas no início não exigem segundo pagamento. Valores/datas não comprovados ficam indisponíveis, sem antecipações antigas inventadas.
+- Recebimentos posteriores: obrigação do dia primeiro, excedente para pendências, depois antecipações; após o último vencimento, recuperação das pendências restantes.
+- Preservar integral, parcial, falta no vencimento, ausência, antecipação e recuperação posterior. Hoje permanece aberto; só vencimentos encerrados avaliáveis entram no percentual.
+- Multas, descontos e absorção não cumprem obrigações. Dinheiro recebido na renovação/renegociação conta uma vez quando separado e vinculado; o encerramento encerra obrigações futuras sem simular pagamento por absorção.
+- Na tela, distinguir **cumprimento dos vencimentos acompanhados** de quitação real das parcelas. Falta simulada não é saldo devedor nem saldo financeiro.
 
-Criar componente reutilizável `src/components/EmptyState.tsx` com ícone + título + descrição + ação opcional.
+A fotografia dispensa recebimentos anteriores, não provas de calendário/valores/cobertura posteriores.
 
-Aplicar em:
-- `DailyCashPage` (sem parcelas hoje)
-- `ClientsPage` (nenhum cliente encontrado / busca vazia)
-- `CaixaPage` (sem movimentação)
-- `PaymentHistoryPage` (sem pagamentos)
-- `DailyReportPage` / `DailyCashHistoryPage` (sem relatório)
+## 5. Datas, filtros e exceções
+Reutilizar “Sobre os dados deste cliente” para mostrar:
+1. Cadastro: `clients.created_at`.
+2. Primeiro empréstimo registrado encontrado, inclusive anterior ao Marco Zero: informação descritiva, não resultado reconstruído.
+3. Início do acompanhamento; cliente novo sem contrato: “Aguardando primeiro empréstimo”.
+4. Primeiro contrato acompanhado, distinguindo sua data original da entrada no acompanhamento.
 
-### 4. Confirmações em ações sensíveis
 
-Já existe `useConfirm` com `affected`. Garantir uso em:
-- Pagamento alto (> R$ X ou quitação)
-- Quitação total
-- Estorno (já tem)
-- Cancelamento de empréstimo
-- Renovação
-- Renegociação
-- Fechamento do caixa (já tem dialog dedicado)
-- Saída manual / ajuste manual no Caixa do Dia
+- “Todo o histórico” passa a significar **desde o início do acompanhamento**. Períodos anteriores não mostram resultados antigos; períodos cruzando o início informam o corte. Validar datas reais e preservar a aba escolhida.
+- Preservar base e eventos desde a ativação ao filtrar; não reiniciar juros/antecipações.
+- Identificar operações posteriores pela fronteira de ativação; valores do período usam `cash_date`, não apenas `created_at`.
+- Operação registrada depois com data financeira anterior: ajuste pós-ativação referente à condição inicial, destacado separadamente, sem inventar recebimento dentro do período acompanhado.
+- Estorno de pagamento posterior: regra temporal compartilhada. Estorno posterior de operação anterior: ajuste da condição inicial, **não recebimento negativo novo**; fotografia intacta. Divisão sem evidência continua desconhecida.
+- Edições, descontos, cancelamentos e reagendamentos posteriores: ler evidências existentes; sem prova, sinalizar a parte afetada. Não aplicar valores atuais ao passado como se fossem originais.
 
-Mostrar nome do cliente, valor e impacto (ex: "Quita o contrato", "Reduz saldo em R$ 50").
+## 6. Estrutura técnica mínima proposta
+**Persistência exclusiva do Perfil:**
+- Duas tabelas: ativação/versionamento e bases iniciais por contrato (únicas por ativação + contrato, com escopo indexado). Calendário/evidências no payload; nenhuma tabela por indicador/parcela simulada.
+- Escrita somente na ativação autorizada, por função administrativa própria. Leitura autenticada com isolamento existente; sem edição/exclusão pelo navegador. Transferências seguem o acesso atual, sem duplicar base ou expor o antigo escopo.
+- Captura em uma transação com barreira breve contra escritas concorrentes e fronteira dos eventos incorporados. Planejar janela curta de ativação, sem alterar funções operacionais.
+- Novos contratos pelos registros existentes, incluindo encerrados; sem gravação por pagamento/disparadores operacionais. Exclusões físicas/lacunas serão sinalizadas, não reconstruídas.
+- Uma migração futura com concessões explícitas e RLS nas novas tabelas. Não executar nesta etapa.
 
-### 5. Anexos com categoria + anexos no cadastro
+**Código somente do Perfil:**
+- Um resolvedor compartilhado de escopo/base do Marco Zero.
+- `client-profile-data.ts`: base, cadastro, calendário/evidências e eventos posteriores, paginados e isolados.
+- Funções financeiras, de contratos e cobertura: escopo acompanhado, sem reconstruções antigas.
+- `client-behavioral-punctuality.ts`: condição inicial; a página passa a usar essa função para pontualidade. Adaptar `PaymentProfileView`, sem fingir equivalência entre indicadores novos e antigos.
+- Reutilizar página/componentes, explicações, confiança e comparação; operações/Rota/caixa ficam fora.
 
-**5a. Categoria no `client_attachments`:** adicionar coluna `category text` (Documento, Comprovante, Contrato, Foto, Outro) via migration. Atualizar `ClientAttachments.tsx` com `<Select>` de categoria e badge da categoria nas listagens.
+## 7. Validação e sequência
+1. Implementar desativado. Ativação exige autorização separada; aprovar o plano não ativa.
+2. Testar fronteira no mesmo dia, concorrência/rollback/idempotência, ativos iniciais, encerrados excluídos e acompanhados mantidos após quitação.
+3. Testar centavos, bases desconhecidas, dinheiro novo, absorção, multas, descontos, parciais, antecipações e atrasos iniciais sem penalização.
+4. Testar ciclo + período, estornos temporais e de operações anteriores, registros retroativos, alterações sem evidência e isolamento/transferências.
+5. Conferir prévia por leitura com clientes reais, incluindo Patrícia: os antigos R$ 5.400/20% não são o resultado-alvo da nova visão; comparar base aos contratos ativos e indicadores somente às operações posteriores.
+6. Conferir celular e reabertura sem recriar a fotografia.
 
-**5b. Anexos antes de criar cliente:** em `ClientForm.tsx` (modo criação), armazenar arquivos `File[]` em estado local + metadados (nome, categoria). Após `INSERT` do cliente, fazer upload em sequência para o storage, criar registros em `client_attachments` com o novo `client_id`. Persistir metadados no draft (não os blobs em si — File não serializa, mas podemos manter os File em memória + mostrar lista no draft restaurado pedindo re-seleção dos arquivos físicos se a aba foi fechada).
-
-### 6. Autosave de rascunhos (localStorage)
-
-Criar hook `src/hooks/useFormDraft.ts`:
-
-```ts
-useFormDraft<T>(key: string, value: T, opts?: { debounceMs?: number; enabled?: boolean })
-```
-
-- Persiste em `localStorage` com chave escopada: `upcred:draft:{userId}:{key}`
-- Debounce 500ms
-- Retorna `{ hasDraft, restore, clear }`
-- Não inclui campos de senha (filtro por nome no hook + guideline)
-
-Aplicar nos formulários:
-- Novo cliente (`ClientForm` em modo create) — chave `new-client`
-- Editar cliente — chave `edit-client:{clientId}`
-- Novo empréstimo (`NewLoanPage`) — chave `new-loan:{clientId}`
-- Renovação / renegociação (`LoanDetailPage` dialogs) — chave `renew:{loanId}` / `renegotiate:{loanId}`
-- Modal de pagamento — chave `payment:{installmentId}` (limpar ao confirmar)
-- Anexos pendentes do form de cliente — chave `attachments-draft:new-client` (apenas metadados)
-
-Ao abrir tela com rascunho existente: toast discreto "Rascunho restaurado · [Descartar]". Ao concluir com sucesso → `clear()`.
-
-### 7. Segurança dos rascunhos
-
-- Chave inclui `userId` (do `useAuth`); na ausência de sessão, não persiste
-- Lista de campos proibidos: `password`, `senha`, `token`
-- Limpar TODOS os drafts do usuário no logout (`useAuth` signOut)
-
-### 8. Sem mudar layout geral
-
-Apenas refinos. Manter tokens existentes.
-
-### 9. Validação
-
-`tsc --noEmit` no fim e correção de erros.
-
----
-
-### Arquivos a criar/editar
-
-**Criar:**
-- `src/components/EmptyState.tsx`
-- `src/hooks/useFormDraft.ts`
-- `src/components/WorkerDashboard.tsx` (bloco de indicadores)
-- Migration: `client_attachments.category`
-
-**Editar:**
-- `src/pages/DailyCashPage.tsx` (dashboard + empty state + confirmações em manuais)
-- `src/pages/ClientsPage.tsx` (empty state)
-- `src/pages/CaixaPage.tsx` (empty states + confirmação fechamento já existe)
-- `src/pages/PaymentHistoryPage.tsx`, `DailyReportPage.tsx`, `DailyCashHistoryPage.tsx` (empty states)
-- `src/pages/LoanDetailPage.tsx` (confirmações renovação/renegociação + draft)
-- `src/pages/NewLoanPage.tsx` (draft)
-- `src/components/ClientForm.tsx` (draft + anexos pendentes)
-- `src/components/ClientAttachments.tsx` (categoria)
-- `src/components/AppLayout.tsx` + `Breadcrumb.tsx` (renomeação de labels)
-- `src/hooks/useAuth.tsx` (limpar drafts no signOut)
-
-Migração precisa de aprovação antes do código.
+**Verificado:** código lido; 45 testes existentes passaram (38 de pontualidade, 7 de estornos), não validam o Marco Zero ainda inexistente. Sem mudanças no aplicativo/dados, ativação ou consulta real nesta etapa.
