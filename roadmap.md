@@ -1,5 +1,9 @@
 # Pesquisa contínua
 
+# Análise independente de pontualidade (isolada)
+- [x] Criar função pura com evidências explícitas, atribuição simulada por vencimento e estornos temporais, sem integração operacional ou visual.
+- [x] 38 testes novos; suíte completa: 627 aprovados e 3 ignorados. Obrigações encerradas, parciais, antecipações, recuperação, centavos e históricos insuficientes verificados; compilação aprovada.
+
 # Estornos temporais no Perfil
 - [x] Compartilhar validade dos eventos pela data final entre Resumo e Pagamentos, preservando saldo atual.
 - [x] Sete testes novos e 589 testes passaram (3 ignorados); quatro eventos reais conferidos antes/depois do estorno, Patrícia preservada e visão histórica verificada em 360/579/1280px, somente por leitura.
