@@ -97,7 +97,17 @@ function make(value: number | null, partial: boolean, notes: Set<string>): Indic
   return { value: fromCents(value), status: partial ? "parcial" : "completo", notes: [...notes] };
 }
 
-export function computeClientFinancialProfile(input: ClientFinancialInput): ClientFinancialProfile {
+export interface ProfileOptions {
+  /**
+   * Reconstrói juros/capital de importados quitados integralmente em dinheiro
+   * (juros = total − principal). Desligado nos cortes de período, porque a
+   * distribuição temporal desses juros é desconhecida.
+   */
+  reconstructImported?: boolean;
+}
+
+export function computeClientFinancialProfile(input: ClientFinancialInput, opts: ProfileOptions = {}): ClientFinancialProfile {
+  const reconstructImported = opts.reconstructImported ?? true;
   const { clientId } = input;
   // Isolamento: só contratos e eventos do próprio cliente.
   const loans = input.loans
@@ -190,11 +200,13 @@ export function computeClientFinancialProfile(input: ClientFinancialInput): Clie
 
   // Valor pago antes da importação: entra uma vez, sem divisão juros/capital.
   const prepaidLoans = new Set<string>();
+  const prepaidCents = new Map<string, number>();
   for (const l of loans) {
     const pre = l.is_imported_ongoing ? toCents(l.amount_already_paid) ?? 0 : 0;
     if (pre > 0) {
       received += pre;
       prepaidLoans.add(l.id);
+      prepaidCents.set(l.id, pre);
       receivedPartial = true;
       n.received.add("Inclui valor pago antes da importação (sem detalhamento).");
       n.split.add("Valor pago antes da importação sem divisão entre juros e capital.");
@@ -202,19 +214,36 @@ export function computeClientFinancialProfile(input: ClientFinancialInput): Clie
   }
 
   // ---- Juros-primeiro com herança de principal pendente na cadeia
-  let interest = 0, capRec = 0, splitPartial = capAddUnknown;
+  let interest = 0, capRec = 0, splitPartial = capAddUnknown, reconstructed = 0;
   const state = new Map<string, { ok: boolean; capBase: number; capRec: number }>();
   for (const l of loans) {
     const total = toCents(l.total_amount);
     const amount = toCents(l.amount);
     const parentId = l.renewed_from_loan_id ?? null;
+    const cashHere = cashByLoan.get(l.id) ?? 0;
+    // Importado com pagamento prévio: exato só se quitado integralmente em
+    // dinheiro (prévio + recebido = total, sem desconto nem saldo absorvido).
+    if (prepaidLoans.has(l.id) && reconstructImported && total !== null && amount !== null && total >= amount
+      && l.status === "paid" && !Number.isNaN(cashHere) && (prepaidCents.get(l.id) as number) + cashHere === total) {
+      const child = childOf.get(l.id);
+      const childRel = child ? released.get(child.id) ?? null : null;
+      const childAmt = child ? toCents(child.amount) : null;
+      if (!child || (childRel !== null && childAmt !== null && childRel >= childAmt)) {
+        interest += total - amount; capRec += amount;
+        state.set(l.id, { ok: true, capBase: amount, capRec: amount });
+        reconstructed++;
+        continue;
+      }
+    }
     let ok = total !== null && amount !== null && !prepaidLoans.has(l.id);
     let capBase = amount ?? 0;
     if (ok && (parentId || renegByNew.has(l.id))) {
       const reneg = renegByNew.get(l.id);
       const pState = state.get(reneg?.original_loan_id ?? parentId ?? "");
       const rel = released.get(l.id) ?? null;
-      if (!pState || !pState.ok || rel === null) ok = false;
+      // Sem saldo absorvido o contrato não herda nada do anterior: cálculo independente.
+      if (rel !== null && amount !== null && rel >= amount) capBase = amount;
+      else if (!pState || !pState.ok || rel === null) ok = false;
       else {
         const principalPending = Math.max(0, pState.capBase - pState.capRec);
         const absorbed = Math.max(0, (amount as number) - rel);
@@ -233,6 +262,8 @@ export function computeClientFinancialProfile(input: ClientFinancialInput): Clie
     interest += i; capRec += c;
     state.set(l.id, { ok: true, capBase, capRec: c });
   }
+  if (!splitPartial) n.split.delete("Valor pago antes da importação sem divisão entre juros e capital.");
+  if (reconstructed) n.split.add(`${reconstructed} contrato(s) importado(s) quitado(s) em dinheiro: juros = total contratado − principal.`);
   if (splitPartial && !n.split.size) n.split.add("Contrato(s) sem base suficiente para separar juros e capital.");
 
   // ---- Multas
@@ -327,8 +358,9 @@ export function computePeriodFinancialProfile(input: ClientFinancialInput, perio
   const capEnd = computeClientFinancialProfile(cutAt(input, period.to));
   const capStart = computeClientFinancialProfile(cutAt(input, before));
   // Recebimentos pela data efetiva quando o pagamento antecipado é confiável.
-  const payEnd = computeClientFinancialProfile(cutAt(input, period.to, true));
-  const payStart = computeClientFinancialProfile(cutAt(input, before, true));
+  const noRec = { reconstructImported: false };
+  const payEnd = computeClientFinancialProfile(cutAt(input, period.to, true), noRec);
+  const payStart = computeClientFinancialProfile(cutAt(input, before, true), noRec);
   const out = { ...full };
   for (const key of ["capitalOriginal", "capitalAdicional", "capitalTotal"] as const) out[key] = diff(capEnd[key], capStart[key]);
   for (const key of ["capitalRecuperado", "jurosRecebidos", "multasRecebidas", "totalRecebido"] as const) out[key] = diff(payEnd[key], payStart[key]);
