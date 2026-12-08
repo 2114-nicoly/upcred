@@ -21,6 +21,7 @@
  */
 import { fetchClientProfileData, type ClientProfileData } from "@/lib/client-profile-data";
 import { profileEventsAt, profileToday } from "@/lib/profile-event-time";
+import { prepareProfileZero, zeroCash, zeroCents, zeroDay, validZeroDay, zeroInitialState } from "./client-profile-zero";
 
 export type IndicatorStatus = "completo" | "parcial" | "indisponivel";
 export interface Indicator {
@@ -87,6 +88,8 @@ export interface ClientFinancialProfile {
   percentualJuros: Indicator;
   /** Pagamentos do cliente sem contrato vinculado (preenchido na busca). */
   unlinkedPayments?: number;
+  /** Frozen initial values are not movements of a selected period. No UI integration. */
+  zeroBaseline?: Record<string, Indicator>;
 }
 
 const ACTIVE = new Set(["open", "overdue"]);
@@ -442,6 +445,7 @@ export function computePeriodFinancialProfile(input: ClientFinancialInput, perio
 }
 
 export function buildClientFinancialProfile(data: ClientProfileData, loanIds?: string[], period?: Period): ClientFinancialProfile {
+  if (data.profileZero) return buildZeroFinancialProfile(data, loanIds, period);
   const { clientId } = data;
   const loans = data.loans as ProfileLoan[];
   const events = data.events as ProfileEvent[];
@@ -457,6 +461,96 @@ export function buildClientFinancialProfile(data: ClientProfileData, loanIds?: s
   }
   const input = { clientId, loans, events, renegotiations };
   return { ...(period ? computePeriodFinancialProfile(input, period) : computeClientFinancialProfile(input)), unlinkedPayments };
+}
+
+function buildZeroFinancialProfile(data: ClientProfileData, loanIds?: string[], period?: Period): ClientFinancialProfile {
+  const z = prepareProfileZero(data, loanIds);
+  if (period && (!validZeroDay(period.from) || !validZeroDay(period.to) || period.from > period.to)) throw new Error("Período inválido.");
+  const baselineKeys = ["contractual_principal", "contracted_interest", "regular_cash_received", "interest_received", "capital_recovered", "remaining_balance", "installment_paid_total"] as const;
+  const baseline: Record<string, Indicator> = {};
+  for (const key of baselineKeys) {
+    const values = z.snapshots.map(s => zeroCents(s.initial_condition.financial_base[key]));
+    baseline[key] = { value: values.some(v => v === null) && values.every(v => v === null) ? null : values.reduce<number>((sum, v) => sum + (v ?? 0), 0) / 100,
+      status: values.some(v => v === null) ? (values.some(v => v !== null) ? "parcial" : "indisponivel") : "completo",
+      notes: values.some(v => v === null) ? ["Valor inicial sem comprovação suficiente; não reconstruído."] : [] };
+  }
+  const calculate = (cut?: string, validityEnd?: string) => {
+    const bases = new Map(z.snapshots.map(s => [s.loan_id, zeroInitialState(s, data.events, cut)]));
+    const raw = profileEventsAt(z.events, validityEnd).filter(e => !cut || zeroDay(e.cash_date) <= cut);
+    const included = z.loans.filter(l => !cut || (cut >= z.activation.financial_date && (z.initial.has(l.id) || zeroDay(l.loan_date ?? l.created_at) <= cut)));
+    const ids = new Set(included.map(l => l.id));
+    const normalizedEvents = raw.filter(e => !e.loan_id || ids.has(e.loan_id)).map(e => e.event_type === "pagamento" ?
+      { ...e, origin: "marco_zero", amount_in: (() => { const c = zeroCash(e, raw); return c === null ? null : c / 100; })() } : e);
+    const synthetic = included.map(l => {
+      const s = z.initial.get(l.id);
+      if (!s) return { ...l, amount: l.is_imported_ongoing ? null : l.amount, amount_already_paid: 0 };
+      const b = bases.get(s.loan_id);
+      return { ...l, amount: b?.principal, total_amount: b?.base.remaining_balance,
+        renewed_from_loan_id: null, is_imported_ongoing: false, amount_already_paid: 0,
+        loan_date: z.activation.financial_date };
+    });
+    const result = computeClientFinancialProfile({ clientId: data.clientId, loans: synthetic, events: normalizedEvents,
+      renegotiations: z.renegotiations.filter(r => ids.has(r.original_loan_id) && (!r.new_loan_id || ids.has(r.new_loan_id))) }, { reconstructImported: false });
+    // Replace synthetic seed capital with contractual INITIAL capital, never count remaining debt as new lending.
+    const initialCapital = z.snapshots.filter(s => ids.has(s.loan_id)).reduce((sum, s) => sum + (zeroCents(s.initial_condition.financial_base.contractual_principal) ?? 0), 0);
+    const successorIds = new Set(z.renegotiations.map(r => r.new_loan_id));
+    const newOriginal = included.filter(l => !z.initial.has(l.id) && !l.renewed_from_loan_id && !successorIds.has(l.id))
+      .filter(l => l.status !== "cancelled" && !l.is_imported_ongoing).reduce((sum, l) => sum + (zeroCents(l.amount) ?? 0), 0);
+    const unknownCapital = included.some(l => !z.initial.has(l.id) && (l.is_imported_ongoing || zeroCents(l.amount) === null));
+    result.capitalOriginal = { value: (initialCapital + newOriginal) / 100, status: unknownCapital ? "parcial" : "completo", notes: ["Inclui valores contratuais iniciais; saldo inicial não é nova liberação."] };
+    const additions = included.filter(l => !z.initial.has(l.id) && (l.renewed_from_loan_id || successorIds.has(l.id))).map(l => {
+      const reneg = z.renegotiations.find(r => r.new_loan_id === l.id);
+      const ev = raw.find(e => (e.event_type === "renovacao" && (e.metadata?.new_loan_id === l.id || e.loan_id === l.id)) || (e.event_type === "emprestimo_novo" && e.loan_id === l.id));
+      return zeroCents(reneg ? reneg.released_to_client : ev?.amount_out);
+    });
+    result.capitalAdicional = { value: additions.reduce<number>((sum, v) => sum + (v ?? 0), 0) / 100,
+      status: additions.some(v => v === null) ? "parcial" : "completo", notes: additions.some(v => v === null) ? ["Liberação adicional não comprovada."] : [] };
+    result.capitalTotal = { ...result.capitalAdicional, status: unknownCapital ? "parcial" : result.capitalAdicional.status, value: (initialCapital + newOriginal) / 100 + (result.capitalAdicional.value ?? 0) };
+    for (const [key, baseKey] of [["capitalRecuperado", "capital_recovered"], ["jurosRecebidos", "interest_received"], ["totalRecebido", "regular_cash_received"]] as const) {
+      const values = z.snapshots.filter(s => ids.has(s.loan_id)).map(s => zeroCents(bases.get(s.loan_id)?.base[baseKey]));
+      const ind = result[key];
+      const addition = values.reduce<number>((sum, v) => sum + (v ?? 0), 0) / 100;
+      const unavailable = values.length > 0 && values.every(v => v === null) && !ind.value;
+      result[key] = { ...ind, value: ind.value === null || unavailable ? null : ind.value + addition,
+        status: unavailable ? "indisponivel" : values.some(v => v === null) ? "parcial" : ind.status,
+        notes: [...ind.notes, ...(values.some(v => v === null) ? ["Base inicial desconhecida; apenas valores comprovados são somados."] : [])],
+        ...(ind.min != null ? { min: ind.min + addition } : {}), ...(ind.max != null ? { max: ind.max + addition } : {}) };
+    }
+    // Post-zero penalty receipts have complete event coverage, unlike legacy full-history inference.
+    result.multasRecebidas = { ...result.multasRecebidas, status: "completo", notes: [] };
+    const initialNotes = [...bases.values()].flatMap(b => b.notes);
+    if (initialNotes.length) for (const key of ["capitalRecuperado", "jurosRecebidos", "totalRecebido"] as const)
+      result[key] = { value: null, status: "indisponivel", notes: initialNotes };
+    return result;
+  };
+  const full = calculate();
+  // Always current: debt is not rebuilt from a period or seed.
+  const debt = z.loans.filter(l => ACTIVE.has(l.status)).map(l => zeroCents(l.remaining_balance));
+  full.saldoDevedor = { value: debt.reduce<number>((s, v) => s + (v ?? 0), 0) / 100,
+    status: debt.some(v => v === null) ? "parcial" : "completo", notes: ["Saldo devedor atual, fora do período selecionado."] };
+  const cap = full.capitalTotal.value;
+  full.percentualJuros = { value: cap && full.jurosRecebidos.status === "completo" && full.capitalTotal.status === "completo" ? Math.round((full.jurosRecebidos.value ?? 0) * 10000 / cap) / 100 : null,
+    status: cap && full.jurosRecebidos.status === "completo" && full.capitalTotal.status === "completo" ? "completo" : "indisponivel", notes: full.jurosRecebidos.notes };
+  const out = { ...full, zeroBaseline: baseline };
+  if (period) {
+    const validity = period.to < profileToday() ? period.to : undefined;
+    const start = calculate(dayBefore(period.from), validity), end = calculate(period.to, validity);
+    for (const key of ["capitalOriginal", "capitalAdicional", "capitalTotal", "capitalRecuperado", "jurosRecebidos", "multasRecebidas", "totalRecebido"] as const) {
+      out[key] = diff(end[key], start[key]);
+      // Frozen values have no receipt/liberation date inside a period, even the activation month.
+      if (period.from <= z.activation.financial_date && period.to >= z.activation.financial_date) {
+        const bk = ({ capitalOriginal: "contractual_principal", capitalTotal: "contractual_principal", capitalRecuperado: "capital_recovered", jurosRecebidos: "interest_received", totalRecebido: "regular_cash_received" } as Record<string, string>)[key];
+        if (bk && out[key].value !== null) out[key] = { ...out[key], value: Math.round((out[key].value ?? 0) * 100 - (baseline[bk].value ?? 0) * 100) / 100 };
+      }
+    }
+  }
+  const missingCash = z.events.some(e => e.event_type === "pagamento" && zeroCash(e, z.events) === null);
+  const unlinked = z.events.filter(e => e.event_type === "pagamento" && !e.loan_id).length;
+  const notes = [...z.notes, ...(missingCash ? ["Operação sem dinheiro recebido comprovado; absorção não foi contada."] : []), ...(unlinked ? ["Recebimentos sem contrato não foram atribuídos ao ciclo."] : [])];
+  if (notes.length) for (const key of ["capitalRecuperado", "jurosRecebidos", "totalRecebido", "percentualJuros"] as const) {
+    out[key] = { ...out[key], status: out[key].value === null ? "indisponivel" : "parcial", notes: [...out[key].notes, ...notes] };
+  }
+  return { ...out, unlinkedPayments: unlinked };
 }
 
 export async function fetchClientFinancialProfile(clientId: string, loanIds?: string[], period?: Period): Promise<ClientFinancialProfile> {

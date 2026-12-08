@@ -20,6 +20,8 @@ import { fetchClientProfileData, type ClientProfileData } from "@/lib/client-pro
 import { profileEventsAt, profileToday } from "@/lib/profile-event-time";
 import { resolveInstallmentPaidDate } from "@/lib/installment-paid-date";
 import type { IndicatorStatus } from "@/lib/client-financial-profile";
+import { computeBehavioralPunctuality, type BehavioralObligation, type BehavioralPunctuality } from "./client-behavioral-punctuality";
+import { prepareProfileZero, zeroCash, zeroCents, zeroDay } from "./client-profile-zero";
 
 export interface PayLoan {
   id: string; client_id: string; status: string; payment_type: string; created_at: string;
@@ -47,6 +49,7 @@ export interface PaymentProfile {
   historicalUnknown?: number;
   status: IndicatorStatus;
   notes: string[];
+  behavioral?: BehavioralPunctuality;
 }
 
 const cents = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? Math.round(n * 100) : 0; };
@@ -185,6 +188,7 @@ export function stateAsOf(input: { loans: PayLoan[]; installments: PayInstallmen
 }
 
 export function buildClientPaymentProfile(data: ClientProfileData, loanIds?: string[], period?: { from: string; to: string }): PaymentProfile {
+  if (data.profileZero) return buildZeroPaymentProfile(data, loanIds, period);
   const { clientId } = data;
   const allLoans = data.loans as PayLoan[];
   const loans = loanIds ? allLoans.filter((l) => loanIds.includes(l.id)) : allLoans;
@@ -206,6 +210,66 @@ export function buildClientPaymentProfile(data: ClientProfileData, loanIds?: str
       punctuality: { ...r.punctuality, status: st(r.punctuality.status), notes: [note, ...r.punctuality.notes] } };
   }
   return computePaymentProfile({ clientId, loans, installments, events, today, fromDate: period?.from });
+}
+
+function buildZeroPaymentProfile(data: ClientProfileData, loanIds?: string[], period?: { from: string; to: string }): PaymentProfile {
+  const z = prepareProfileZero(data, loanIds), today = profileToday();
+  const obligations: BehavioralObligation[] = [];
+  const contracts = z.loans.map(l => {
+    const frozen = z.initial.get(l.id);
+    const schedule = frozen ? { complete: frozen.initial_condition.calendar_basis === "current_at_activation" && frozen.initial_condition.financial_base.reconciled === true,
+      installments: frozen.initial_condition.installments } : data.profileZero?.schedules?.[l.id];
+    const historicalEnd = period?.to && period.to < today ? period.to : undefined;
+    const initialReversals = frozen?.initial_condition.payment_evidence.filter(e => e.event_type === "pagamento" && !e.reversed_at
+      && data.events.some(current => current.id === e.id && current.reversed_at && (!historicalEnd || zeroDay(current.reversed_at) <= historicalEnd))) ?? [];
+    const unprovenReversal = initialReversals.some(e => !Array.isArray(e.metadata?.affected_installments)
+      || e.metadata.affected_installments.some((a: any) => zeroCents(a.amount_applied) === null)
+      || e.metadata.affected_installments.reduce((sum: number, a: any) => sum + (zeroCents(a.amount_applied) ?? 0), 0) !== zeroCash(e, frozen?.initial_condition.payment_evidence ?? []));
+    for (const i of schedule?.installments ?? []) {
+      if (i.is_penalty || i.status === "cancelled" || i.status === "renegotiated") continue;
+      const old = !!frozen && zeroDay(i.reference_due_date ?? i.due_date) <= z.activation.financial_date;
+      const money = i.analytical_money;
+      const paid = zeroCents(money?.paid_amount ?? i.paid_amount ?? 0);
+      const reversedPaid = initialReversals.reduce((sum, e) => sum + (Array.isArray(e.metadata?.affected_installments) ? e.metadata.affected_installments : []).filter((a: any) => a.installment_id === i.id)
+        .reduce((subtotal: number, a: any) => subtotal + (zeroCents(a.amount_applied) ?? 0), 0), 0);
+      const advanceProven = !frozen || paid === 0 || (zeroCents(i.confirmed_advance_amount) === paid);
+      obligations.push({ id: i.id, contractId: l.id, dueDate: zeroDay(i.reference_due_date ?? i.due_date),
+        amount: frozen ? old ? ((zeroCents(money?.remaining_amount) ?? 0) + reversedPaid) / 100 : money?.amount : i.amount,
+        initialCovered: frozen && !old && advanceProven ? Math.max(0, (paid ?? 0) - reversedPaid) / 100 : 0,
+        excludeFromEvaluation: old, dateEvidence: schedule?.complete ? "audit" : "unproven",
+        amountProven: !!schedule?.complete && !unprovenReversal && reversedPaid <= (paid ?? 0) && (old || advanceProven) });
+    }
+    const ending = z.events.find(e => (e.event_type === "renovacao" || e.event_type === "renegociacao") && e.metadata?.old_loan_id === l.id)
+      ?? z.renegotiations.find(r => r.original_loan_id === l.id);
+    const endDate = ending ? zeroDay(ending.cash_date ?? ending.created_at) : null;
+    const hasUnresolvedEnd = (l.status === "renegotiated" || l.status === "cancelled") && !endDate;
+    return { id: l.id, clientId: data.clientId, startsOn: frozen ? z.activation.financial_date : zeroDay(l.loan_date ?? l.created_at),
+      receiptsComplete: !z.notes.length, scheduleComplete: !!schedule?.complete,
+      unresolvedDiscounts: hasUnresolvedEnd || z.events.some(e => e.loan_id === l.id && Number(e.metadata?.discount_amount ?? e.metadata?.discount ?? 0) > 0),
+      ...(endDate ? { ended: { date: endDate, reason: (ending?.event_type === "renovacao" ? "renovacao" : "renegociacao") as "renovacao" | "renegociacao", reversed_at: ending?.reversed_at } } : {}) };
+  });
+  const events = z.events.filter(e => zeroDay(e.cash_date) >= z.activation.financial_date).map(e => {
+    if (e.event_type !== "pagamento") return e;
+    const c = zeroCash(e, z.events), amount = c === null ? null : c / 100;
+    return { ...e, amount_in: amount, metadata: { ...e.metadata,
+      ...(e.origin === "renovacao" ? { renew_paid_amount: amount } : {}),
+      ...(e.origin === "renegociacao" ? { client_paid_amount: amount } : {}) } };
+  });
+  const b = computeBehavioralPunctuality({ clientId: data.clientId, today, asOf: period?.to, fromDate: period?.from,
+    contracts, obligations, events });
+  const evaluated = b.assessments.filter(a => a.confidence === "completo" && a.state !== "nao_encerrada");
+  const late = evaluated.filter(a => a.state !== "cumprida_no_prazo");
+  const recovered = late.filter(a => a.recoveredOn);
+  const open = late.filter(a => (a.remainingSimulated ?? 0) > 0);
+  const avg = recovered.length ? recovered.reduce((s, a) => s + lateDaysBetween(a.dueDate, a.recoveredOn ?? a.dueDate,
+    z.loans.find(l => l.id === a.contractId)?.payment_type ?? "daily"), 0) / recovered.length : null;
+  return { dueUntilToday: b.evaluatedClosed + b.unknownClosed, paidOnTime: b.onTime, paidLate: recovered.length,
+    punctuality: { value: b.punctuality, status: b.confidence, notes: b.notes },
+    avgLateDays: { value: avg === null ? null : Math.round(avg * 10) / 10, status: avg === null ? "indisponivel" : b.confidence },
+    partialPayments: { value: b.partialAtDue, status: b.confidence },
+    overdueOpen: { count: open.length, amount: open.reduce((s, a) => s + (zeroCents(a.remainingSimulated) ?? 0), 0) / 100 },
+    unknownPaidDate: b.unknownClosed, historicalUnknown: b.unknownClosed, status: b.confidence,
+    notes: [...b.notes, "Pontualidade independente após o Marco Zero; pendências anteriores não são penalizações."], behavioral: b };
 }
 
 export async function fetchClientPaymentProfile(clientId: string, loanIds?: string[], period?: { from: string; to: string }): Promise<PaymentProfile> {

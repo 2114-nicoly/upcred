@@ -1,6 +1,11 @@
 import { PGlite } from '@electric-sql/pglite';
 import { readFileSync, readdirSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
+import { buildClientFinancialProfile } from '@/lib/client-financial-profile';
+import { buildClientPaymentProfile } from '@/lib/client-payment-profile';
+import { buildClientContractsProfile } from '@/lib/client-contracts-profile';
+import type { ClientProfileData } from '@/lib/client-profile-data';
+import type { ProfileZeroActivation, ProfileZeroSnapshot } from '@/lib/client-profile-zero';
 
 // Load deployment SQL itself, never a hand-maintained implementation copy.
 const migrationPaths = process.env.PROFILE_ZERO_SQL ? [process.env.PROFILE_ZERO_SQL] : readdirSync('drizzle/migrations')
@@ -214,6 +219,29 @@ describe('Marco Zero — migração real em PostgreSQL descartável', { timeout:
       FROM client_profile_zero_contracts c CROSS JOIN LATERAL jsonb_array_elements(c.initial_condition->'installments') i WHERE c.loan_id='${loan}'`)).rows[0];
     expect(Number(totals?.total)).toBe(100); expect(Number(totals?.pending)).toBe(100); expect(Number(totals?.paid)).toBe(0);
     expect((await db.query('SELECT to_jsonb(i) AS row FROM installments i ORDER BY id')).rows).toEqual(sources);
+  });
+  it('captura real de 98 frações alimenta as três funções sem modificar fontes ou antecipar penalizações', async () => {
+    const db = await setup();
+    await db.exec(`DELETE FROM installments WHERE loan_id='${loan}';
+      UPDATE loans SET amount=80,total_amount=100,remaining_balance=100,installment_count=98 WHERE id='${loan}';
+      INSERT INTO installments(id,loan_id,number,amount,due_date) SELECT gen_random_uuid(),'${loan}',n,100::numeric/98,current_date+n FROM generate_series(1,98) n;`);
+    const before = (await db.query('SELECT to_jsonb(l) AS row FROM loans l ORDER BY id')).rows;
+    await activate(db);
+    const activation = (await db.query<{ row: ProfileZeroActivation }>('SELECT to_jsonb(a) AS row FROM client_profile_zero_activations a')).rows[0]?.row;
+    const snapshot = (await db.query<{ row: ProfileZeroSnapshot }>(`SELECT to_jsonb(s) AS row FROM client_profile_zero_contracts s WHERE loan_id='${loan}'`)).rows[0]?.row;
+    if (!activation || !snapshot) throw new Error('Captura ausente');
+    const loans = (await db.query<{ row: any }>(`SELECT to_jsonb(l) AS row FROM loans l WHERE client_id='${snapshot.client_id}'`)).rows.map(r => r.row);
+    const data: ClientProfileData = { clientId: snapshot.client_id, loans, events: [], installments: [], renegotiations: [], profileZero: { activation, snapshots: [snapshot] } };
+    const financial = buildClientFinancialProfile(data);
+    const payment = buildClientPaymentProfile(data);
+    const contracts = buildClientContractsProfile(data);
+    expect(financial.capitalTotal.value).toBe(80);
+    expect(financial.saldoDevedor.value).toBe(100);
+    expect(contracts.cycles[0].loanIds).toEqual([loan]);
+    expect(payment.dueUntilToday).toBe(0);
+    expect(payment.punctuality.value).toBeNull();
+    expect(snapshot.initial_condition.installments.reduce((s, i) => s + Math.round(i.analytical_money.amount * 100), 0)).toBe(10000);
+    expect((await db.query('SELECT to_jsonb(l) AS row FROM loans l ORDER BY id')).rows).toEqual(before);
   });
   it('quatro contratos fracionários não bloqueiam a captura atômica', async () => {
     const db = await setup();

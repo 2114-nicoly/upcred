@@ -4,6 +4,7 @@
  * as permissões continuam sendo as do usuário (RLS).
  */
 import { supabase } from "@/integrations/supabase/client";
+import type { ProfileZeroContext } from "./client-profile-zero";
 
 export interface ClientProfileData {
   clientId: string;
@@ -11,6 +12,8 @@ export interface ClientProfileData {
   events: any[];
   renegotiations: any[];
   installments: any[];
+  /** Explicit analytical context only; current loader/UI never activates or selects it. */
+  profileZero?: ProfileZeroContext;
 }
 
 async function fetchAll<T>(build: (a: number, b: number) => any): Promise<T[]> {
@@ -25,7 +28,7 @@ async function fetchAll<T>(build: (a: number, b: number) => any): Promise<T[]> {
 
 export async function fetchClientProfileData(clientId: string): Promise<ClientProfileData> {
   const loans = await fetchAll<any>((a, b) => supabase.from("loans")
-    .select("id,client_id,admin_id,amount,total_amount,remaining_balance,status,payment_type,loan_date,created_at,renewed_from_loan_id,is_imported_ongoing,amount_already_paid")
+    .select("id,client_id,admin_id,worker_id,amount,total_amount,remaining_balance,status,payment_type,loan_date,created_at,renewed_from_loan_id,is_imported_ongoing,amount_already_paid")
     .eq("client_id", clientId).order("created_at").order("id").range(a, b));
   const ids = loans.map((l) => l.id);
   const [events, renegotiations, installments] = await Promise.all([
@@ -35,7 +38,7 @@ export async function fetchClientProfileData(clientId: string): Promise<ClientPr
       .in("event_type", ["pagamento", "recebimento_multa", "renovacao", "emprestimo_novo"])
       .order("created_at").order("id").range(a, b)),
     ids.length ? fetchAll<any>((a, b) => supabase.from("loan_renegotiations")
-      .select("original_loan_id,new_loan_id,released_to_client,client_paid_amount,created_at")
+      .select("id,original_loan_id,new_loan_id,released_to_client,client_paid_amount,created_at")
       .in("original_loan_id", ids).order("created_at").order("id").range(a, b)) : Promise.resolve([]),
     (async () => {
       const out: any[] = [];

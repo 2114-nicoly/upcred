@@ -1,5 +1,11 @@
 # Pesquisa contínua
 
+# Marco Zero — integração dos cálculos, sem ativação ou interface
+- [x] Integrar contexto analítico opcional nas três funções existentes; preservar caminho atual sem contexto, sem consultas automáticas ao manifesto administrativo ou integração visual.
+- [x] Reutilizar bases congeladas, fronteira por identidade, ciclos estáveis e pontualidade independente; pendências iniciais sem penalização e antecipações apenas comprovadas.
+- [x] 35 testes novos das funções e um teste ligando captura SQL real de 98 parcelas às três abas; suíte: 717 aprovados, 3 ignorados, incluindo concorrência. Banco real confirmado com zero ativações/capturas; compilação aprovada.
+- [x] Bases, antecipações, calendários posteriores, descontos comportamentais e estornos iniciais sem prova ficam parciais/indisponíveis; nada é reconstruído. Contexto de ativação permanece fornecido explicitamente, sem ampliar permissões nem alterar indicadores atuais.
+
 # Marco Zero — ajuste da condição inicial
 - [x] Reaproveitar captura e evidências existentes, projetar centavos sem alterar fontes e iniciar comportamento sem penalização anterior; nenhuma nova tabela ou integração visual.
 - [x] 54 testes pertinentes passaram, incluindo concorrência, 98 parcelas e consolidações dos quatro contratos reais; suíte: 681 aprovados, 3 ignorados. Alteração aplicada e tabelas reais confirmadas vazias.

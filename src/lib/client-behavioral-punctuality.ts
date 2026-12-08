@@ -1,5 +1,5 @@
 /**
- * Avaliação comportamental EXCLUSIVA do Perfil Financeiro, ainda sem integração.
+ * Avaliação comportamental EXCLUSIVA do Perfil Financeiro, somente em memória.
  * Função pura: não consulta nem escreve dados; não usa paid_amount, paid_at,
  * remaining_balance ou affected_installments para redistribuir parcelas reais.
  *
@@ -39,6 +39,10 @@ export interface BehavioralObligation {
   dateEvidence: "original" | "audit" | "unproven";
   amountProven: boolean;
   isPenalty?: boolean;
+  /** Frozen pre-zero debt stays financially pending, without behavioral penalty. */
+  excludeFromEvaluation?: boolean;
+  /** Only a proven advance frozen at activation; never undated imported receipts. */
+  initialCovered?: unknown;
 }
 export interface BehavioralEvent {
   id: string;
@@ -145,7 +149,8 @@ export function computeBehavioralPunctuality(input: BehavioralInput): Behavioral
       .slice().sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.id.localeCompare(b.id));
     if (!obligations.length) { result.notes.push(...notes, "Sem vencimentos comprováveis neste contrato."); continue; }
     if (new Set(obligations.map(o => o.id)).size !== obligations.length) notes.push("Vencimentos duplicados: calendário ambíguo.");
-    if (obligations.some(o => !validDay(o.dueDate) || o.dueDate < contract.startsOn || o.dateEvidence === "unproven" || !o.amountProven || cents(o.amount) === null))
+    if (obligations.some(o => !validDay(o.dueDate) || (o.dueDate < contract.startsOn && !o.excludeFromEvaluation) || o.dateEvidence === "unproven" || !o.amountProven || cents(o.amount) === null
+      || (o.initialCovered !== undefined && (cents(o.initialCovered) === null || (cents(o.initialCovered) ?? 0) > (cents(o.amount) ?? 0)))))
       notes.push("Datas originais ou valores dos vencimentos não comprovados.");
     const raw = input.events.filter(e => e.client_id === input.clientId && (e.loan_id === contract.id
       || ((e.event_type === "renovacao" || e.event_type === "renegociacao") && e.metadata?.old_loan_id === contract.id)));
@@ -200,6 +205,7 @@ export function computeBehavioralPunctuality(input: BehavioralInput): Behavioral
     if (notes.length) {
       result.notes.push(...notes);
       for (const o of obligations) {
+        if (o.excludeFromEvaluation) continue;
         if (validDay(o.dueDate) && input.fromDate && o.dueDate < input.fromDate) continue;
         if (validDay(o.dueDate) && o.dueDate > cut) continue;
         const closed = validDay(o.dueDate) && o.dueDate < input.today && o.dueDate <= cut;
@@ -210,7 +216,7 @@ export function computeBehavioralPunctuality(input: BehavioralInput): Behavioral
       }
       continue;
     }
-    const balances = new Map(obligations.map(o => [o.id, cents(o.amount) ?? 0]));
+    const balances = new Map(obligations.map(o => [o.id, (cents(o.amount) ?? 0) - (cents(o.initialCovered ?? 0) ?? 0)]));
     const allocations: BehavioralPunctuality["allocations"] = [];
     for (const receipt of receipts.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))) {
       let rest = receipt.amount;
@@ -230,11 +236,13 @@ export function computeBehavioralPunctuality(input: BehavioralInput): Behavioral
     }
     result.allocations.push(...allocations);
     for (const o of obligations) {
+      if (o.excludeFromEvaluation) continue;
       if (o.dueDate > cut || (input.fromDate && o.dueDate < input.fromDate)) continue;
       const parts = allocations.filter(a => a.obligationId === o.id);
       const amount = cents(o.amount) ?? 0;
-      const covered = parts.filter(a => a.date <= o.dueDate).reduce((s, a) => s + (cents(a.amount) ?? 0), 0);
-      const anticipated = parts.filter(a => a.date < o.dueDate).reduce((s, a) => s + (cents(a.amount) ?? 0), 0);
+      const initial = cents(o.initialCovered ?? 0) ?? 0;
+      const covered = initial + parts.filter(a => a.date <= o.dueDate).reduce((s, a) => s + (cents(a.amount) ?? 0), 0);
+      const anticipated = initial + parts.filter(a => a.date < o.dueDate).reduce((s, a) => s + (cents(a.amount) ?? 0), 0);
       const later = parts.filter(a => a.date > o.dueDate).reduce((s, a) => s + (cents(a.amount) ?? 0), 0);
       const closed = o.dueDate < input.today;
       const state = !closed ? "nao_encerrada" : covered >= amount ? "cumprida_no_prazo" : covered > 0 ? "parcial_no_vencimento" : "nao_cumprida";

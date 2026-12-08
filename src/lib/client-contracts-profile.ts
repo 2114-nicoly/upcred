@@ -13,6 +13,8 @@
  */
 import { fetchClientProfileData, type ClientProfileData } from "@/lib/client-profile-data";
 import { toCents } from "@/lib/client-financial-profile";
+import { prepareProfileZero, zeroCash, zeroCents, zeroDay, zeroInitialState } from "./client-profile-zero";
+import { profileEventsAt } from "./profile-event-time";
 
 export interface CLoan {
   id: string; client_id: string; amount: unknown; total_amount: unknown; status: string;
@@ -35,8 +37,9 @@ export interface ContractOp {
   imported: boolean; notes: string[];
   /** Encerrado por sucessor dentro do ciclo (não é quitação). */
   closedBy: "renovacao" | "renegociacao" | null;
+  initial?: boolean;
 }
-export interface ContractCycle { rootId: string; startDate: string; situation: string; loanIds: string[]; ops: ContractOp[] }
+export interface ContractCycle { rootId: string; startDate: string; situation: string; loanIds: string[]; ops: ContractOp[]; stableNumber?: number }
 export interface ContractsProfile {
   relationshipStart: string | null;
   originals: number; active: number; settled: number; renewals: number; renegotiations: number;
@@ -135,6 +138,7 @@ export function computeContractsProfile(clientId: string, allLoans: CLoan[], all
 
 
 export function buildClientContractsProfile(data: ClientProfileData, loanIds?: string[]): ContractsProfile {
+  if (data.profileZero) return buildZeroContractsProfile(data, loanIds);
   const { clientId } = data;
   const loans = data.loans as CLoan[];
   const events = (data.events as CEvent[]).filter((e) => e.event_type === "renovacao");
@@ -146,6 +150,53 @@ export function buildClientContractsProfile(data: ClientProfileData, loanIds?: s
   return computeContractsProfile(clientId, loans, events, renegs);
 }
 
+function buildZeroContractsProfile(data: ClientProfileData, loanIds?: string[]): ContractsProfile {
+  // Always form roots on the entire tracked universe, before cycle/period filtering.
+  const z = prepareProfileZero(data);
+  const loans = z.loans.map(l => z.initial.has(l.id) ? { ...l, renewed_from_loan_id: null,
+    loan_date: z.activation.financial_date } : l);
+  const result = computeContractsProfile(data.clientId, loans, z.events, z.renegotiations);
+  const valid = profileEventsAt(z.events);
+  result.cycles.forEach((c, index) => {
+    c.stableNumber = result.cycles.length - index;
+    for (const op of c.ops) {
+      const seed = z.initial.get(op.loanId);
+      if (seed) {
+        const adjusted = zeroInitialState(seed, data.events);
+        const base = adjusted.base;
+        op.initial = true;
+        op.contracted = (zeroCents(base.contractual_principal) ?? 0) / 100;
+        const interest = zeroCents(base.contracted_interest);
+        op.interest = interest === null ? null : interest / 100;
+        const cash = zeroCents(base.regular_cash_received);
+        const receipts = valid.filter(e => e.loan_id === op.loanId && e.event_type === "pagamento").map(e => zeroCash(e, valid));
+        op.paid = cash === null || receipts.some(v => v === null) ? null : (cash + receipts.reduce<number>((sum, v) => sum + (v ?? 0), 0)) / 100;
+        op.released = null; op.absorbed = null;
+        op.notes = ["Condição inicial acompanhada; não é nova liberação na ativação.", ...adjusted.notes, ...(seed.evidence_notes ?? [])];
+      } else if (op.kind === "original") {
+        const payments = valid.filter(e => e.loan_id === op.loanId && e.event_type === "pagamento");
+        const amounts = payments.map(e => zeroCash(e, valid));
+        op.paid = amounts.some(v => v === null) ? null : amounts.reduce<number>((s, v) => s + (v ?? 0), 0) / 100;
+        if (op.imported) {
+          op.released = null;
+          op.notes.push("Importação posterior não comprova dinheiro novo liberado nem pagamentos anteriores.");
+        }
+      }
+    }
+  });
+  const selected = loanIds ? new Set(loanIds) : null;
+  if (selected) result.cycles = result.cycles.map(c => ({ ...c, ops: c.ops.filter(o => selected.has(o.loanId)) })).filter(c => c.ops.length);
+  const ops = result.cycles.flatMap(c => c.ops).filter(o => o.status !== "cancelled");
+  result.originals = ops.filter(o => o.kind === "original").length;
+  result.active = ops.filter(o => ACTIVE.has(o.status)).length;
+  result.settled = ops.filter(o => o.status === "paid" && !o.closedBy).length;
+  result.renewals = ops.filter(o => o.kind === "renovacao").length;
+  result.renegotiations = ops.filter(o => o.kind === "renegociacao").length;
+  result.notes = [...result.notes, ...z.notes];
+  result.relationshipStart = result.cycles.length ? result.cycles.reduce((d, c) => c.startDate < d ? c.startDate : d, result.cycles[0].startDate) : null;
+  return result;
+}
+
 export async function fetchClientContractsProfile(clientId: string, loanIds?: string[]): Promise<ContractsProfile> {
   return buildClientContractsProfile(await fetchClientProfileData(clientId), loanIds);
 }
@@ -153,7 +204,7 @@ export async function fetchClientContractsProfile(clientId: string, loanIds?: st
 /** Operações (contratos) iniciadas no período; ciclos sem operação no período somem. */
 export function filterContractsByPeriod(p: ContractsProfile, period: { from: string; to: string }): ContractsProfile {
   const inP = (d: string) => d >= period.from && d <= period.to;
-  const cycles = p.cycles.map((c) => ({ ...c, ops: c.ops.filter((o) => inP(o.date)) })).filter((c) => c.ops.length);
+  const cycles = p.cycles.map((c) => ({ ...c, ops: c.ops.filter((o) => !o.initial && inP(o.date)) })).filter((c) => c.ops.length);
   const ops = cycles.flatMap((c) => c.ops).filter((o) => o.status !== "cancelled");
   return { ...p, cycles,
     originals: ops.filter((o) => o.kind === "original").length,
