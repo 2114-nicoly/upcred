@@ -1,8 +1,14 @@
+# Marco Zero — remoção dos impedimentos
+- [x] Contexto analítico por cliente autorizado disponível aos trabalhadores/administradores, sem expor manifesto ou evidências não autorizadas; ativação permanece administrativa.
+- [x] Observador INSERT captura referências imutáveis dos novos contratos/sucessores em tabela analítica; reutiliza projeção existente, sem alterar fontes ou funções operacionais.
+- [x] 758 testes aprovados, três operacionais ignorados por ambiente externo; concorrência, permissões, reorganizações e centavos validados. Perfil real autenticado conserva caminho antigo; três abas com fixture e calendário novo conferidas em desktop/celular. Banco real: zero ativações/fotografias/referências; hash das funções operacionais idêntico.
+- [x] Lacunas anteriores/importações e calendários incompletos permanecem desconhecidos, sem reconstrução. Captura automática depende de INSERT regular com escopo consistente; ativação sob carga real ainda não foi executada.
+
 # Auditoria final do Marco Zero
 - [x] Auditar infraestrutura, fronteiras, cálculos, datas, calendários, filtros e permissões; corrigidos períodos com estorno inicial, base desconhecida, principal desconhecido, dados comportamentais indisponíveis e datas inválidas.
 - [x] Suíte com concorrência habilitada: 738 aprovados e 3 ignorados; nove testes novos. O quarto teste antes ignorado passou em PostgreSQL descartável; os três restantes exigem credenciais/empréstimos de um projeto descartável externo. Prévia SELECT de 290 ativos: nenhum bloqueio cadastral, monetário ou duplicidade identificado.
 - [x] Abas conferidas com sessão autorizada e dados simulados em 360/1280px; filtros/aba/ciclo sem novas consultas. Compilação aprovada. Banco real: zero ativações/fotografias; nenhuma alteração operacional.
-- [ ] Ativação definitiva: aguarda autorização e solução analítica autorizada para acesso dos trabalhadores ao contexto sem expor manifesto, além de prova permanente dos calendários posteriores; não ativar nesta etapa.
+- [ ] Ativação definitiva: os dois impedimentos técnicos foram resolvidos; aguarda autorização específica, mantendo as lacunas sinalizadas e a barreira transacional com timeout/repetição em caso de carga; não ativar nesta etapa.
 
 # Marco Zero — integração à interface
 - [x] Reutilizar as três abas e carregar o contexto apenas por leitura autorizada, mantendo o caminho atual sem ativação.

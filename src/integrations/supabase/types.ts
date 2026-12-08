@@ -609,6 +609,51 @@ export type Database = {
           },
         ]
       }
+      client_profile_zero_schedule: {
+        Row: {
+          activation_id: string
+          admin_id: string
+          captured_at: string
+          client_id: string
+          contract_reference: NonNullable<Json>
+          installment_id: string
+          installment_reference: NonNullable<Json>
+          loan_id: string
+          worker_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          activation_id: string
+          admin_id: string
+          captured_at?: string
+          client_id: string
+          contract_reference: NonNullable<Json>
+          installment_id: string
+          installment_reference: NonNullable<Json>
+          loan_id: string
+          worker_id: string
+        }
+        Update: {
+          activation_id?: string
+          admin_id?: string
+          captured_at?: string
+          client_id?: string
+          contract_reference?: NonNullable<Json>
+          installment_id?: string
+          installment_reference?: NonNullable<Json>
+          loan_id?: string
+          worker_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "client_profile_zero_schedule_activation_id_fkey"
+            columns: ["activation_id"]
+            isOneToOne: false
+            referencedRelation: "client_profile_zero_activations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       client_transfers: {
         Row: {
           client_id: string
@@ -2509,6 +2554,7 @@ export type Database = {
         }[]
       }
       get_admin_id: { Args: { _user_id: string }; Returns: string }
+      get_client_profile_zero: { Args: { p_client_id: string }; Returns: Json }
       get_closing_basis: { Args: { p_daily_cash_id: string }; Returns: Json }
       get_latest_credential: {
         Args: { p_kind: string; p_target_id: string }

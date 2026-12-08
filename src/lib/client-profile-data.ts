@@ -54,16 +54,13 @@ export async function fetchClientProfileData(clientId: string, zeroScope?: { adm
   const result: ClientProfileData = { clientId, loans, events, renegotiations, installments };
   // Explicit profile-only opt-in; RLS remains authoritative. Never call activation.
   if (zeroScope) {
-    const { data: activation, error } = await supabase.from("client_profile_zero_activations")
-      .select("id,admin_id,activated_at,financial_date,source_frontier")
-      .eq("admin_id", zeroScope.adminId).maybeSingle();
+    const { data: context, error } = await supabase.rpc("get_client_profile_zero", { p_client_id: clientId });
     if (error) throw error;
-    if (activation) {
-      const snapshots = await fetchAll<any>((a, b) => supabase.from("client_profile_zero_contracts")
-        .select("activation_id,admin_id,worker_id,client_id,loan_id,initial_condition,evidence_notes")
-        .eq("activation_id", activation.id).eq("admin_id", zeroScope.adminId).eq("client_id", clientId)
-        .order("loan_id").range(a, b));
-      result.profileZero = { activation: activation as unknown as ProfileZeroContext["activation"], snapshots };
+    if (context) {
+      const zero = context as unknown as ProfileZeroContext;
+      if (zero.activation.admin_id !== zeroScope.adminId) throw new Error("Contexto analítico fora da empresa do cliente.");
+      result.profileZero = { ...zero, schedules: Object.fromEntries(Object.entries(zero.schedules ?? {}).map(([id, schedule]) =>
+        [id, { ...schedule, installments: schedule.installments.map(i => ({ ...i, amount: i.analytical_money?.amount ?? null })) }])) };
     }
   }
   return result;

@@ -61,4 +61,24 @@ describe.skipIf(!socket)('Marco Zero — sessões PostgreSQL independentes', () 
     expect(await sql("SELECT source_frontier->'event_states' FROM client_profile_zero_activations")).toBe('[]');
     expect(await sql('SELECT count(*) FROM daily_events')).toBe('1');
   },30000);
+  it('captura automática é transacional e mantém a referência diante de reorganização concorrente', async () => {
+    const loan='40000000-0000-0000-0000-000000000008';
+    const installment='50000000-0000-0000-0000-000000000008';
+    await sql(`INSERT INTO loans(id,client_id,admin_id,worker_id,status,installment_count)
+      SELECT '${loan}',client_id,admin_id,worker_id,'open',1 FROM loans WHERE id='40000000-0000-0000-0000-000000000001'`);
+    const inserting=sql(`BEGIN; INSERT INTO installments(id,loan_id,number,amount,due_date)
+      VALUES('${installment}','${loan}',1,120,current_date+1); SELECT pg_sleep(1); COMMIT;`);
+    await waitFor(`SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND query LIKE '%${installment}%' AND wait_event='PgSleep')`);
+    expect(await sql(`SELECT count(*) FROM client_profile_zero_schedule WHERE installment_id='${installment}'`)).toBe('0');
+    await inserting;
+    const original=await sql(`SELECT installment_reference->>'reference_due_date' FROM client_profile_zero_schedule WHERE installment_id='${installment}'`);
+    const first=sql(`BEGIN; UPDATE installments SET due_date=due_date+10 WHERE id='${installment}'; SELECT pg_sleep(1); COMMIT;`);
+    await waitFor(`SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND query LIKE '%due_date+10%' AND wait_event='PgSleep')`);
+    const second=sql(`UPDATE installments SET due_date=due_date+5 WHERE id='${installment}'`);
+    await waitFor(`SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND query LIKE '%due_date+5%' AND wait_event_type='Lock')`);
+    await Promise.all([first,second]);
+    expect(await sql(`SELECT installment_reference->>'reference_due_date' FROM client_profile_zero_schedule WHERE installment_id='${installment}'`)).toBe(original);
+    expect(await sql(`SELECT due_date=(current_date+16) FROM installments WHERE id='${installment}'`)).toBe('t');
+    expect(await sql(`SELECT count(*) FROM client_profile_zero_schedule WHERE installment_id='${installment}'`)).toBe('1');
+  },30000);
 });
