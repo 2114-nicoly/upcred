@@ -18,10 +18,40 @@ export function displayIndicator(ind: Indicator, kind: "money" | "percent" = "mo
   return ind.status === "parcial" ? `${txt}*` : txt;
 }
 
+const pctText = (v: number) => `${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
+
+/** Texto de um indicador parcial com limite mínimo comprovado (ou null se não houver limite). */
+export function displayBound(ind: Indicator, kind: "money" | "percent" = "money"): string | null {
+  if (ind.status !== "parcial" || ind.min === undefined || ind.min === null) return null;
+  if (ind.min <= 0) return "Ainda não identificável";
+  return `No mínimo ${kind === "percent" ? pctText(ind.min) : formatCurrency(ind.min)}`;
+}
+
+function Explain({ ind, kind }: { ind: Indicator; kind: "money" | "percent" }) {
+  if (ind.status !== "parcial" || ind.min === undefined || ind.min === null) return null;
+  const f = (v: number) => (kind === "percent" ? pctText(v) : formatCurrency(v));
+  return (
+    <details className="mt-1 text-[10px] leading-tight text-muted-foreground">
+      <summary className="cursor-pointer select-none text-primary">Entenda o cálculo</summary>
+      <p className="mt-1" data-testid="bound-range">
+        {ind.max !== undefined && ind.max !== null ? `Entre ${f(ind.min)} e ${f(ind.max)}.` : `A partir de ${f(ind.min)}; o máximo não pode ser comprovado.`}
+      </p>
+      <p className="mt-0.5">
+        {ind.min <= 0
+          ? "O histórico ainda não permite identificar quanto foi juros. Isso não significa que o cliente não pagou juros."
+          : "Parte dos pagamentos não mostra a divisão entre juros e capital (por exemplo, valores pagos antes da importação). Mostramos só o que pode ser comprovado."}
+      </p>
+    </details>
+  );
+}
+
 /** Percentual só é conclusivo quando capital, juros e o próprio percentual estão completos. */
 export function displayPercent(p: ClientFinancialProfile): string {
   const ok = [p.capitalTotal, p.jurosRecebidos, p.percentualJuros].every((i) => i.status === "completo" && i.value !== null);
-  return ok ? displayIndicator(p.percentualJuros, "percent") : "Percentual inconclusivo";
+  if (ok) return displayIndicator(p.percentualJuros, "percent");
+  const capOk = p.capitalTotal.status === "completo" && p.capitalTotal.value !== null;
+  const b = capOk && p.percentualJuros.min && p.percentualJuros.min > 0 ? displayBound(p.percentualJuros, "percent") : null;
+  return b ?? "Percentual inconclusivo";
 }
 
 function Metric({ label, ind, kind = "money", testId, text }: { label: string; ind: Indicator; kind?: "money" | "percent"; testId: string; text?: string }) {
@@ -33,10 +63,11 @@ function Metric({ label, ind, kind = "money", testId, text }: { label: string; i
           <p className="text-[11px] leading-tight text-muted-foreground">{label}</p>
           <Badge variant="outline" className={`px-1.5 py-0 text-[10px] ${s.cls}`}>{s.label}</Badge>
         </div>
-        <p data-testid={testId} className="mt-1 text-base font-semibold tabular-nums">{text ?? displayIndicator(ind, kind)}</p>
+        <p data-testid={testId} className="mt-1 text-base font-semibold tabular-nums">{text ?? displayBound(ind, kind) ?? displayIndicator(ind, kind)}</p>
         {ind.status !== "completo" && ind.notes.length > 0 && (
           <p className="mt-0.5 text-[10px] leading-tight text-muted-foreground">{ind.notes[0]}</p>
         )}
+        {(kind === "money" || text === undefined || /No mínimo/.test(text)) && <Explain ind={ind} kind={kind} />}
       </CardContent>
     </Card>
   );
