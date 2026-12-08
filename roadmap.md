@@ -1,5 +1,9 @@
 # Pesquisa contínua
 
+# Destaques de Contratos
+- [x] Destacar a data do primeiro empréstimo e os cinco indicadores, incluindo quitados, sem alterar cálculos.
+- [ ] Conferir explicações, linha do tempo e detalhes em celular e desktop.
+
 # Apresentação de Contratos no Perfil
 - [x] Destacar início e quantidades, incluir explicações e linha do tempo expansível por ciclo.
 - [x] Distinguir dinheiro pago, extra liberado e saldo transferido, preservando detalhes e avisos.
