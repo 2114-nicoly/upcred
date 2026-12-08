@@ -138,16 +138,21 @@ export function computeContractsProfile(clientId: string, allLoans: CLoan[], all
 
 
 export function buildClientContractsProfile(data: ClientProfileData, loanIds?: string[]): ContractsProfile {
+  const initialReference = new Set(data.profileZero?.snapshots
+    .filter(s => s.client_id === data.clientId && s.activation_id === data.profileZero?.activation.id)
+    .map(s => s.loan_id) ?? []);
   if (data.profileZero) data = trackedProfileData(data);
   const { clientId } = data;
   const loans = data.loans as CLoan[];
   const events = (data.events as CEvent[]).filter((e) => e.event_type === "renovacao");
   const renegs = data.renegotiations as CReneg[];
-  if (loanIds) {
-    const set = new Set(loanIds);
-    return computeContractsProfile(clientId, loans.filter((l) => set.has(l.id)), events, renegs.filter((r) => set.has(r.original_loan_id)));
-  }
-  return computeContractsProfile(clientId, loans, events, renegs);
+  const selected = loanIds ? new Set(loanIds) : null;
+  const result = computeContractsProfile(clientId,
+    selected ? loans.filter(l => selected.has(l.id)) : loans,
+    events, selected ? renegs.filter(r => selected.has(r.original_loan_id)) : renegs);
+  for (const op of result.cycles.flatMap(c => c.ops)) if (initialReference.has(op.loanId))
+    op.notes.push("Contrato inicial do Marco Zero: valor original usado como referência analítica, sem reconstruir renovações anteriores.");
+  return result;
 }
 
 function buildZeroContractsProfile(data: ClientProfileData, loanIds?: string[]): ContractsProfile {

@@ -12,8 +12,8 @@ describe("auditoria final — regressões analíticas", () => {
     d.events.push(uiReceipt("later", "2026-01-16", 10));
     const p = financial(d, undefined, { from: "2026-01-01", to: "2026-01-31" });
     expect(p.totalRecebido.value).toBe(10);
-    expect(p.jurosRecebidos.value).toBe(10);
-    expect(p.capitalRecuperado.value).toBe(0);
+    expect(p.jurosRecebidos.value).toBe(1.67);
+    expect(p.capitalRecuperado.value).toBe(8.33);
   });
   it("estorno inicial não vira movimento negativo em período posterior", () => {
     const d = zeroUiFixture(); d.events[0] = { ...d.events[0], reversed_at: "2026-02-15T12:00:00Z" };

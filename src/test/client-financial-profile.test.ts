@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeClientFinancialProfile as calc, type ProfileLoan, type ProfileEvent } from "@/lib/client-financial-profile";
+import { computeClientFinancialProfile as calc, computePeriodFinancialProfile, type ProfileLoan, type ProfileEvent } from "@/lib/client-financial-profile";
 
 const C = "c1";
 const loan = (p: Partial<ProfileLoan> & { id: string }): ProfileLoan => ({
@@ -12,7 +12,7 @@ const pay = (loan_id: string, v: number, extra: Partial<ProfileEvent> = {}): Pro
 });
 
 describe("Perfil Financeiro do Cliente", () => {
-  it("1. empréstimo simples quitado: juros primeiro, depois capital", () => {
+  it("1. empréstimo simples quitado: quitação integral preserva a composição do contrato", () => {
     const p = calc({ clientId: C, loans: [loan({ id: "L1" })], events: [pay("L1", 700), pay("L1", 500)], renegotiations: [] });
     expect(p.capitalTotal.value).toBe(1000);
     expect(p.jurosRecebidos.value).toBe(200);
@@ -68,7 +68,8 @@ describe("Perfil Financeiro do Cliente", () => {
     const p = calc({ clientId: C, loans: [loan({ id: "L1", status: "open", remaining_balance: 1100 })],
       events: [pay("L1", 100), pay("L1", 100, { reversed_at: "2026-01-02" })], renegotiations: [] });
     expect(p.totalRecebido.value).toBe(100);
-    expect(p.jurosRecebidos.value).toBe(100);
+    expect(p.jurosRecebidos.value).toBe(16.67);
+    expect(p.capitalRecuperado.value).toBe(83.33);
   });
 
   it("5. renegociação sem dinheiro liberado não aumenta o capital", () => {
@@ -90,7 +91,8 @@ describe("Perfil Financeiro do Cliente", () => {
   it("7. centavos exatos e multas separadas dos juros", () => {
     const p = calc({ clientId: C, loans: [loan({ id: "L1", amount: 390, total_amount: 468.01 })],
       events: [pay("L1", 0.1), pay("L1", 0.2), { id: "m", event_type: "recebimento_multa", client_id: C, loan_id: "L1", amount_in: 10.05 }], renegotiations: [] });
-    expect(p.jurosRecebidos.value).toBe(0.3);
+    expect(p.jurosRecebidos.value).toBe(0.05);
+    expect(p.capitalRecuperado.value).toBe(0.25);
     expect(p.multasRecebidas.value).toBe(10.05);
     expect(p.totalRecebido.value).toBe(10.35);
   });
@@ -107,5 +109,44 @@ describe("Perfil Financeiro do Cliente", () => {
     expect(p.totalRecebido.status).toBe("parcial");
     expect(p.totalRecebido.value).toBe(0);
     expect(p.percentualJuros.status).toBe("indisponivel");
+  });
+
+  it("Cássio: R$ 1.020 normais em R$ 1.000 + R$ 200 de juros = R$ 170 de juros e R$ 850 de capital", () => {
+    const p = calc({ clientId: C, loans: [loan({ id: "L1", status: "open", remaining_balance: 180 })],
+      events: [pay("L1", 600), pay("L1", 420)], renegotiations: [] });
+    expect(p.capitalTotal.value).toBe(1000);
+    expect(p.totalRecebido.value).toBe(1020);
+    expect(p.jurosRecebidos.value).toBe(170);
+    expect(p.capitalRecuperado.value).toBe(850);
+    expect(p.saldoDevedor.value).toBe(180);
+    expect(p.percentualJuros.value).toBe(17);
+  });
+
+  it("duas renovações com R$ 300 só de juros somam R$ 600, sem capital novo ou recebimento absorvido", () => {
+    const L2 = loan({ id: "L2", renewed_from_loan_id: "L1", created_at: "2026-02-01" });
+    const L3 = loan({ id: "L3", renewed_from_loan_id: "L2", status: "open", remaining_balance: 1200, created_at: "2026-03-01" });
+    const events: ProfileEvent[] = [
+      { id: "R2", event_type: "renovacao", client_id: C, loan_id: "L2", amount_out: 0, metadata: { new_loan_id: "L2", renew_paid_amount: 300 } },
+      pay("L1", 300, { origin: "renovacao", metadata: { renewal_event_id: "R2" } }),
+      { id: "R3", event_type: "renovacao", client_id: C, loan_id: "L3", amount_out: 0, metadata: { new_loan_id: "L3", renew_paid_amount: 300 } },
+      pay("L2", 300, { origin: "renovacao", metadata: { renewal_event_id: "R3" } }),
+    ];
+    const p = calc({ clientId: C, loans: [loan({ id: "L1" }), L2, L3], events, renegotiations: [] });
+    expect(p.capitalTotal.value).toBe(1000);
+    expect(p.capitalAdicional.value).toBe(0);
+    expect(p.totalRecebido.value).toBe(600);
+    expect(p.jurosRecebidos.value).toBe(600);
+    expect(p.capitalRecuperado.value).toBe(0);
+    expect(p.percentualJuros.value).toBe(60);
+  });
+
+  it("período deduz a divisão acumulada anterior sem duplicar juros ou capital", () => {
+    const input = { clientId: C, loans: [loan({ id: "L1", status: "open", remaining_balance: 180 })],
+      events: [pay("L1", 600, { cash_date: "2026-01-10" }), pay("L1", 420, { cash_date: "2026-02-10" })], renegotiations: [] };
+    const p = computePeriodFinancialProfile(input, { from: "2026-02-01", to: "2026-02-28" });
+    expect(p.totalRecebido.value).toBe(420);
+    expect(p.jurosRecebidos.value).toBe(70);
+    expect(p.capitalRecuperado.value).toBe(350);
+    expect(p.percentualJuros.value).toBe(17);
   });
 });

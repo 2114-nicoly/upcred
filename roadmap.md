@@ -122,3 +122,8 @@
 - [x] Calcular o que falta para completar a parcela a partir de amount e paid_amount da própria parcela, sem passar do saldo do empréstimo.
 - [x] Mostrar a linha pequena abaixo do saldo somente com a parcela parcialmente paga; ocultar ao completar, ao não pagar ou com dados inválidos.
 - [x] 7 testes novos em `route-missing-installment.test.ts`; 515 testes do projeto passaram; conferido logado na Rota do Brandon: Danubia R$ 130,00 e Marco Aurélio R$ 70,00, ambos batendo com o banco, linha entre saldo e progresso, sem corte.
+
+# Perfil Financeiro — divisão proporcional e capital de referência
+- [x] Pagamentos normais com divisão proporcional em centavos; juros exclusivos, quitações, multas, descontos e estornos preservados.
+- [x] Capital inicial dos contratos selecionados no Marco Zero pelo valor original; renovações posteriores somam apenas dinheiro extra liberado; Resumo e Contratos compartilham a referência.
+- [x] Cássio real: R$ 1.000 emprestados, R$ 1.020 recebidos, R$ 170 de juros, R$ 850 de capital e 17%. Patrícia real: R$ 800, R$ 320, R$ 53,33, R$ 266,67 e 6,67%. Renovações sucessivas, períodos e estornos testados; 736 aprovados e 5 ignorados por dependências externas. Nenhuma alteração operacional ou de pontualidade.

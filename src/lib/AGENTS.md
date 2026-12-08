@@ -1,6 +1,6 @@
 # Analytical profile rules
 
-- Profile zero is only an initial loan selection for financial/contracts builders, which run full history on `trackedProfileData`. Payment profiles instead reuse frozen initial conditions and the behavioral simulator; initial paid presumptions are counted once at the activation period, and only new receipt identities are simulated, because old cash is already represented by the snapshot.
+- Profile zero is only an initial loan selection for financial/contracts builders, which run full history on `trackedProfileData`; each initially selected contract becomes its own analytical root using its original principal, without rebuilding closed predecessors. Payment profiles instead reuse frozen initial conditions and the behavioral simulator; initial paid presumptions are counted once at the activation period, and only new receipt identities are simulated, because old cash is already represented by the snapshot.
 
 - The three profile builders use the shared `client-profile-zero` context only when `data.profileZero` is explicitly supplied; without it retain the legacy path, because profiles without an existing authorized activation retain their current behavior.
 - The profile page explicitly opts into reading an existing activation under RLS; other loaders stay legacy. Never broaden worker access to the administrative identity frontier or infer future schedules from current state, because missing evidence must stay unknown.

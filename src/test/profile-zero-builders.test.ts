@@ -36,4 +36,26 @@ describe("Marco Zero como seleção inicial de contratos", () => {
     expect(financial({ ...d, profileZero: undefined }).totalRecebido.value).toBe(150);
     expect(payments(d)).toBeTruthy();
   });
+  it("contrato inicial sucessor usa seu valor original, sem buscar o antecessor encerrado", () => {
+    const d = fixture(); d.loans[0] = { ...d.loans[0], renewed_from_loan_id: "closed" };
+    const p = financial(d);
+    expect(p.capitalOriginal.value).toBe(200); // 100 iniciais acompanhados + 100 do novo contrato
+    expect(p.capitalAdicional.value).toBe(0);
+    expect(p.capitalTotal.value).toBe(200);
+    expect(p.capitalOriginal.notes.join(" ")).toMatch(/referência analítica/);
+    const initialOp = contracts(d).cycles.flatMap(c => c.ops).find(o => o.loanId === "tracked");
+    expect(initialOp?.kind).toBe("original");
+    expect(initialOp?.notes.join(" ")).toMatch(/sem reconstruir renovações anteriores/);
+  });
+  it("renovação posterior soma apenas o extra liberado e o juros efetivamente pago", () => {
+    const d = fixture();
+    d.loans.push(loan("later", { amount: 150, total_amount: 180, renewed_from_loan_id: "tracked", loan_date: "2026-03-01", created_at: "2026-03-01T12:00:00Z" }));
+    d.events.push({ id: "ren", client_id: "c", admin_id: "a", loan_id: "later", event_type: "renovacao", cash_date: "2026-03-01", created_at: "2026-03-01T12:00:00Z", amount_out: 50, metadata: { new_loan_id: "later", renew_paid_amount: 20 } });
+    d.events.push({ ...pay("ren-pay", "tracked", "2026-03-01", 20), origin: "renovacao", metadata: { renewal_event_id: "ren" } });
+    const p = financial(d);
+    expect(p.capitalOriginal.value).toBe(200);
+    expect(p.capitalAdicional.value).toBe(50);
+    expect(p.capitalTotal.value).toBe(250);
+    expect(p.totalRecebido.value).toBe(50);
+  });
 });

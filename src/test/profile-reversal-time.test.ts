@@ -54,7 +54,7 @@ describe("estornos temporais compartilhados no Perfil Financeiro", () => {
     data.events.push({ id: "valid", client_id: "c", loan_id: "l", event_type: "pagamento", amount_in: 30.01, cash_date: "2026-01-25" });
     const f = buildClientFinancialProfile(data, ["l"], period);
     expect(f.totalRecebido.value).toBe(30.01);
-    expect(f.jurosRecebidos.value).toBe(20.01);
-    expect(f.capitalRecuperado.value).toBe(10);
+    expect(f.jurosRecebidos.value).toBe(5);
+    expect(f.capitalRecuperado.value).toBe(25.01);
   });
 });

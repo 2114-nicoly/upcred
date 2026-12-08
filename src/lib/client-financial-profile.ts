@@ -9,10 +9,12 @@
  *   novo: capital adicional = dinheiro efetivamente liberado.
  * - Pagamento de renovação: recebido = renew_paid_amount gravado; no formato
  *   antigo, valor do pagamento − (principal do novo contrato − liberado).
- * - Juros/capital recuperado: apropriação juros-primeiro por contrato. Em
+ * - Pagamentos normais de parcelas: divisão proporcional entre juros e
+ *   capital pela composição de cada contrato, inclusive em parciais. Em
  *   renovação/renegociação, o novo contrato herda como capital apenas o
  *   principal ainda pendente do anterior; juros pendentes rolados continuam
- *   sendo juros. Descontos reduzem o capital recuperado.
+ *   sendo juros. Pagamentos explícitos só de juros, quitações e descontos
+ *   mantêm suas destinações próprias.
  * - Valor já pago antes da importação entra uma vez no total recebido, mas não
  *   tem divisão juros/capital: esse contrato e seus sucessores ficam parciais.
  * - Contratos cancelados não contam.
@@ -168,8 +170,11 @@ export function computeClientFinancialProfile(input: ClientFinancialInput, opts:
     }
   }
 
-  // ---- Recebimentos efetivos por contrato
-  const cashByLoan = new Map<string, number>();
+  // ---- Recebimentos efetivos por contrato e destinação analítica
+  type LoanReceipts = { normal: number; interestOnly: number; settlement: number; invalid: boolean };
+  const emptyReceipts = (): LoanReceipts => ({ normal: 0, interestOnly: 0, settlement: 0, invalid: false });
+  const receiptsByLoan = new Map<string, LoanReceipts>();
+  const receiptTotal = (r: LoanReceipts) => r.invalid ? NaN : r.normal + r.interestOnly + r.settlement;
   let received = 0, receivedPartial = false, unlinked = 0;
   for (const e of events) {
     if (e.event_type !== "pagamento") continue;
@@ -197,7 +202,7 @@ export function computeClientFinancialProfile(input: ClientFinancialInput, opts:
         receivedPartial = true;
         n.received.add("Renovação antiga sem divisão entre valor pago e absorvido.");
         n.split.add("Renovação antiga sem divisão entre valor pago e absorvido.");
-        cashByLoan.set(e.loan_id, NaN);
+        receiptsByLoan.set(e.loan_id, { ...emptyReceipts(), invalid: true });
         continue;
       }
     } else {
@@ -205,7 +210,12 @@ export function computeClientFinancialProfile(input: ClientFinancialInput, opts:
       if (cash === null) { receivedPartial = true; continue; }
     }
     received += cash;
-    cashByLoan.set(e.loan_id, (cashByLoan.get(e.loan_id) ?? 0) + cash);
+    const receipts = receiptsByLoan.get(e.loan_id) ?? emptyReceipts();
+    if (e.origin === "renovacao" || e.metadata?.payment_mode === "interest_only" || e.metadata?.interest_only === true)
+      receipts.interestOnly += cash;
+    else if (e.origin === "quitacao") receipts.settlement += cash;
+    else receipts.normal += cash;
+    receiptsByLoan.set(e.loan_id, receipts);
   }
   if (unlinked) n.received.add(`${unlinked} pagamento(s) sem contrato vinculado ficaram de fora.`);
 
@@ -224,20 +234,19 @@ export function computeClientFinancialProfile(input: ClientFinancialInput, opts:
     }
   }
 
-  // ---- Juros-primeiro com herança de principal pendente na cadeia
+  // ---- Proporção contratual para parcelas normais; destinações explícitas preservadas
   let interest = 0, capRec = 0, splitPartial = capAddUnknown, reconstructed = 0;
   const state = new Map<string, { ok: boolean; capBase: number; capRec: number }>();
+  // Uma divisão por acumulado evita arredondamentos diferentes por evento ou duplicidade nos períodos.
+  const proportionalInterest = (cash: number, interestBase: number, total: number) =>
+    cash <= 0 || interestBase <= 0 || total <= 0 ? 0 : Math.min(interestBase, Math.round(cash * interestBase / total));
   // Limites por contrato (centavos): base de capital [bLo,bHi] e capital recuperado [cLo,cHi].
   type Bounds = { bLo: number; bHi: number; cLo: number; cHi: number };
   const bounds = new Map<string, Bounds | null>();
   let iMinP = 0, iMaxP = 0, cMinP = 0, cMaxP = 0, maxUnknown = false, boundedLoans = 0;
-  /**
-   * Limites de um contrato sem divisão exata. Pagamentos registrados no app
-   * seguem juros-primeiro; com valor anterior à importação a ordem é
-   * desconhecida e só valem os limites sem ordem.
-   */
-  const partialBounds = (l: ProfileLoan, total: number | null, amount: number | null, cash: number): Bounds | null => {
-    if (total === null || amount === null || Number.isNaN(cash) || total < amount) return null;
+  /** Limita somente a parte cuja divisão anterior à importação não é comprovada. */
+  const partialBounds = (l: ProfileLoan, total: number | null, amount: number | null, receipts: LoanReceipts): Bounds | null => {
+    if (total === null || amount === null || receipts.invalid || total < amount || total <= 0) return null;
     let bLo = amount, bHi = amount;
     const reneg = renegByNew.get(l.id);
     const parentId = reneg?.original_loan_id ?? l.renewed_from_loan_id ?? null;
@@ -254,15 +263,22 @@ export function computeClientFinancialProfile(input: ClientFinancialInput, opts:
     }
     if (bLo > total) return null;
     bHi = Math.min(bHi, total);
-    const R = Math.min((prepaidCents.get(l.id) ?? 0) + cash, total);
-    let iLo: number, iHi: number, cLo: number, cHi: number;
-    if (!prepaidLoans.has(l.id)) {
-      iLo = Math.min(R, total - bHi); iHi = Math.min(R, total - bLo);
-      cLo = Math.min(R - Math.min(R, total - bLo), bLo); cHi = Math.min(R - Math.min(R, total - bHi), bHi);
-    } else {
-      iLo = Math.max(0, R - bHi); iHi = Math.min(R, total - bLo);
-      cLo = Math.max(0, R - (total - bLo)); cHi = Math.min(R, bHi);
-    }
+    const pre = prepaidCents.get(l.id) ?? 0;
+    const candidates = [bLo, bHi].flatMap(capBase => [false, true].map(preInterestFirst => {
+      const interestBase = total - capBase;
+      const preInterest = preInterestFirst ? Math.min(pre, interestBase) : Math.max(0, pre - capBase);
+      const preCapital = pre - preInterest;
+      const normalInterest = proportionalInterest(receipts.normal, interestBase, total);
+      const normalCapital = Math.min(receipts.normal - normalInterest, Math.max(0, capBase - preCapital));
+      const settlementInterest = Math.min(receipts.settlement,
+        Math.max(0, interestBase - preInterest - normalInterest - receipts.interestOnly));
+      const settlementCapital = Math.min(receipts.settlement - settlementInterest,
+        Math.max(0, capBase - preCapital - normalCapital));
+      return { i: preInterest + normalInterest + receipts.interestOnly + settlementInterest,
+        c: preCapital + normalCapital + settlementCapital };
+    }));
+    const iLo = Math.min(...candidates.map(v => v.i)), iHi = Math.max(...candidates.map(v => v.i));
+    const cLo = Math.min(...candidates.map(v => v.c)), cHi = Math.max(...candidates.map(v => v.c));
     iMinP += iLo; iMaxP += iHi; cMinP += cLo; cMaxP += cHi; boundedLoans++;
     return { bLo, bHi, cLo, cHi };
   };
@@ -271,7 +287,8 @@ export function computeClientFinancialProfile(input: ClientFinancialInput, opts:
     const total = toCents(l.total_amount);
     const amount = toCents(l.amount);
     const parentId = l.renewed_from_loan_id ?? null;
-    const cashHere = cashByLoan.get(l.id) ?? 0;
+    const receipts = receiptsByLoan.get(l.id) ?? emptyReceipts();
+    const cashHere = receiptTotal(receipts);
     // Importado com pagamento prévio: exato só se quitado integralmente em
     // dinheiro (prévio + recebido = total, sem desconto nem saldo absorvido).
     if (prepaidLoans.has(l.id) && reconstructImported && total !== null && amount !== null && total >= amount
@@ -302,18 +319,23 @@ export function computeClientFinancialProfile(input: ClientFinancialInput, opts:
         capBase = rel + Math.min(absorbed, principalPending);
       }
     }
-    const cash = cashByLoan.get(l.id) ?? 0;
-    if (!ok || Number.isNaN(cash) || capBase > (total as number)) {
+    if (!ok || receipts.invalid || capBase > (total as number)) {
       state.set(l.id, { ok: false, capBase: 0, capRec: 0 });
       splitPartial = true;
-      const b = partialBounds(l, total, amount, cash);
+      const b = partialBounds(l, total, amount, receipts);
       bounds.set(l.id, b);
       if (!b) maxUnknown = true;
       continue;
     }
     const interestBase = (total as number) - capBase;
-    const i = Math.min(cash, interestBase);
-    const c = Math.min(cash - i, capBase);
+    const normalInterest = proportionalInterest(receipts.normal, interestBase, total as number);
+    const normalCapital = Math.min(receipts.normal - normalInterest, capBase);
+    const settlementInterest = Math.min(receipts.settlement,
+      Math.max(0, interestBase - normalInterest - receipts.interestOnly));
+    const settlementCapital = Math.min(receipts.settlement - settlementInterest,
+      Math.max(0, capBase - normalCapital));
+    const i = normalInterest + receipts.interestOnly + settlementInterest;
+    const c = normalCapital + settlementCapital;
     interest += i; capRec += c;
     state.set(l.id, { ok: true, capBase, capRec: c });
     bounds.set(l.id, { bLo: capBase, bHi: capBase, cLo: c, cHi: c });
@@ -409,9 +431,9 @@ function diff(a: Indicator, b: Indicator): Indicator {
 
 /**
  * Movimentações do período = acumulado até o fim − acumulado até a véspera.
- * A apropriação juros-primeiro roda sobre todo o histórico anterior, nunca
- * sobre os pagamentos do período isolados. Saldo devedor e percentual seguem
- * o perfil acumulado (atual).
+ * A divisão proporcional roda sobre todo o histórico anterior, nunca sobre
+ * os pagamentos do período isolados. Saldo devedor e percentual seguem o
+ * perfil acumulado (atual).
  */
 export function computePeriodFinancialProfile(input: ClientFinancialInput, period: Period): ClientFinancialProfile {
   const full = computeClientFinancialProfile(input);
@@ -445,22 +467,33 @@ export function computePeriodFinancialProfile(input: ClientFinancialInput, perio
 }
 
 export function buildClientFinancialProfile(data: ClientProfileData, loanIds?: string[], period?: Period): ClientFinancialProfile {
+  const initialReference = new Set(data.profileZero?.snapshots
+    .filter(s => s.client_id === data.clientId && s.activation_id === data.profileZero?.activation.id)
+    .map(s => s.loan_id) ?? []);
   if (data.profileZero) data = trackedProfileData(data);
   const { clientId } = data;
   const loans = data.loans as ProfileLoan[];
   const events = data.events as ProfileEvent[];
   const renegotiations = data.renegotiations as ProfileRenegotiation[];
   const unlinkedPayments = events.filter((e) => e.event_type === "pagamento" && !e.reversed_at && !e.loan_id).length;
+  let result: ClientFinancialProfile;
   if (loanIds) {
     const set = new Set(loanIds);
     const scoped = { clientId,
       loans: loans.filter((l) => set.has(l.id)),
       events: events.filter((e) => !!e.loan_id && set.has(e.loan_id)),
       renegotiations: renegotiations.filter((r) => set.has(r.original_loan_id)) };
-    return { ...(period ? computePeriodFinancialProfile(scoped, period) : computeClientFinancialProfile(scoped)), unlinkedPayments };
+    result = { ...(period ? computePeriodFinancialProfile(scoped, period) : computeClientFinancialProfile(scoped)), unlinkedPayments };
+  } else {
+    const input = { clientId, loans, events, renegotiations };
+    result = { ...(period ? computePeriodFinancialProfile(input, period) : computeClientFinancialProfile(input)), unlinkedPayments };
   }
-  const input = { clientId, loans, events, renegotiations };
-  return { ...(period ? computePeriodFinancialProfile(input, period) : computeClientFinancialProfile(input)), unlinkedPayments };
+  if (result && loans.some(l => initialReference.has(l.id))) {
+    const note = "Capital inicial do Marco Zero: valor original do contrato acompanhado, usado como referência analítica.";
+    for (const key of ["capitalOriginal", "capitalTotal"] as const)
+      result[key] = { ...result[key], notes: [...result[key].notes, note] };
+  }
+  return result;
 }
 
 function buildZeroFinancialProfile(data: ClientProfileData, loanIds?: string[], period?: Period): ClientFinancialProfile {

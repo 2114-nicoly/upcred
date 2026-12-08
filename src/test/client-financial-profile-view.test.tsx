@@ -24,10 +24,10 @@ describe("Página Perfil Financeiro", () => {
     const p = computeClientFinancialProfile({ clientId: "c", renegotiations: [], events: [pay("a", 300)],
       loans: [{ ...base, id: "L1", amount: 100, total_amount: 400, is_imported_ongoing: true, amount_already_paid: 50 }] });
     render(<FinancialProfileView profile={p} />);
-    expect(screen.getByTestId("m-percentualJuros").textContent).toBe("No mínimo 250,00%"); // 350 recebidos − 100 de principal: 250 de juros comprovados;
+    expect(screen.getByTestId("m-percentualJuros").textContent).toBe("No mínimo 225,00%"); // 225 dos 300 normais; os 50 prévios continuam sem divisão exata.
     expect(p.jurosRecebidos.status).toBe("parcial");
     expect(screen.getByTestId("m-totalRecebido").textContent).toContain("*");
-    expect(resolveInterestComparison(p)?.excess).toBe(150);
+    expect(resolveInterestComparison(p)?.excess).toBe(125);
     expect(resolveInterestComparison(p)?.minimum).toBe(true);
     const empty = computeClientFinancialProfile({ clientId: "c", loans: [], events: [], renegotiations: [] });
     render(<FinancialProfileView profile={empty} />);

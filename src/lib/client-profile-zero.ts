@@ -147,16 +147,19 @@ export function zeroInitialState(s: ProfileZeroSnapshot, currentEvents: any[], c
  * Marco Zero como seleção inicial: mantém só os empréstimos capturados e os criados
  * depois da implantação, com todo o histórico vinculado a eles; ignora apenas os
  * contratos já encerrados antes. A data/hora da ativação não restringe cálculos.
+ * Cada contrato capturado inicia uma referência própria, sem exigir o antecessor
+ * encerrado; renovações posteriores continuam encadeadas normalmente.
  */
 export function trackedProfileData(data: ClientProfileData): ClientProfileData {
   const z = data.profileZero;
   if (!z) return data;
   const captured = new Set(z.snapshots.filter(s => s.client_id === data.clientId && s.activation_id === z.activation.id).map(s => s.loan_id));
   const prior = new Set(z.activation.source_frontier.loan_ids);
-  const loans = data.loans.filter(l => captured.has(l.id) || !prior.has(l.id));
+  const loans = data.loans.filter(l => captured.has(l.id) || !prior.has(l.id)).map(l => captured.has(l.id)
+    ? { ...l, renewed_from_loan_id: null } : l);
   const ids = new Set(loans.map(l => l.id));
   return { clientId: data.clientId, loans,
     events: data.events.filter(e => e.loan_id && ids.has(e.loan_id)),
     installments: data.installments.filter(i => ids.has(i.loan_id)),
-    renegotiations: data.renegotiations.filter(r => ids.has(r.original_loan_id)) };
+    renegotiations: data.renegotiations.filter(r => ids.has(r.original_loan_id) && !captured.has(r.new_loan_id)) };
 }
