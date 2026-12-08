@@ -160,3 +160,16 @@ export async function fetchClientContractsProfile(clientId: string, loanIds?: st
   }
   return computeContractsProfile(clientId, loans, events, renegs);
 }
+
+/** Operações (contratos) iniciadas no período; ciclos sem operação no período somem. */
+export function filterContractsByPeriod(p: ContractsProfile, period: { from: string; to: string }): ContractsProfile {
+  const inP = (d: string) => d >= period.from && d <= period.to;
+  const cycles = p.cycles.map((c) => ({ ...c, ops: c.ops.filter((o) => inP(o.date)) })).filter((c) => c.ops.length);
+  const ops = cycles.flatMap((c) => c.ops).filter((o) => o.status !== "cancelled");
+  return { ...p, cycles,
+    originals: ops.filter((o) => o.kind === "original").length,
+    active: ops.filter((o) => ACTIVE.has(o.status)).length,
+    settled: ops.filter((o) => o.status === "paid" && !o.closedBy).length,
+    renewals: ops.filter((o) => o.kind === "renovacao").length,
+    renegotiations: ops.filter((o) => o.kind === "renegociacao").length };
+}

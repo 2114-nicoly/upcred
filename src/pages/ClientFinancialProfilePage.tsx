@@ -10,7 +10,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { fetchClientPaymentProfile } from "@/lib/client-payment-profile";
 import PaymentProfileView from "@/components/financial-profile/PaymentProfileView";
 import ContractsProfileView from "@/components/financial-profile/ContractsProfileView";
-import { fetchClientContractsProfile } from "@/lib/client-contracts-profile";
+import { fetchClientContractsProfile, filterContractsByPeriod } from "@/lib/client-contracts-profile";
+import { Input } from "@/components/ui/input";
 import FinancialProfileView from "@/components/financial-profile/FinancialProfileView";
 
 export default function ClientFinancialProfilePage() {
@@ -18,6 +19,17 @@ export default function ClientFinancialProfilePage() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const cycleId = params.get("ciclo");
+  const periodMode = params.get("periodo") ?? "tudo";
+  const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const today = iso(new Date());
+  const de = params.get("de") ?? "", ate = params.get("ate") ?? "";
+  const customInvalid = periodMode === "personalizado" && (!de || !ate || de > ate);
+  const period = periodMode === "mes" ? { from: `${today.slice(0, 8)}01`, to: today }
+    : periodMode === "personalizado" && !customInvalid ? { from: de, to: ate } : undefined;
+  const periodKey = period ? `${period.from}_${period.to}` : "tudo";
+  const fmt = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString("pt-BR");
+  const periodLabel = period ? `${fmt(period.from)} a ${fmt(period.to)}` : undefined;
+  const setParam = (k: string, v: string | null) => { const p = new URLSearchParams(params); if (v === null) p.delete(k); else p.set(k, v); setParams(p, { replace: true }); };
   const valid = !!clientId && /^[0-9a-f-]{36}$/i.test(clientId);
 
   const client = useQuery({
@@ -40,15 +52,17 @@ export default function ClientFinancialProfilePage() {
   const scope = loanIds ? cycle!.rootId : "all";
 
   const profile = useQuery({
-    queryKey: ["client-financial-profile", clientId, scope],
+    queryKey: ["client-financial-profile", clientId, scope, periodKey],
+    placeholderData: (prev) => prev,
     enabled: valid && !!client.data && scopeReady,
-    queryFn: () => fetchClientFinancialProfile(clientId!, loanIds),
+    queryFn: () => fetchClientFinancialProfile(clientId!, loanIds, period),
   });
 
   const payments = useQuery({
-    queryKey: ["client-payment-profile", clientId, scope],
+    queryKey: ["client-payment-profile", clientId, scope, periodKey],
+    placeholderData: (prev) => prev,
     enabled: valid && !!client.data && scopeReady,
-    queryFn: () => fetchClientPaymentProfile(clientId!, loanIds),
+    queryFn: () => fetchClientPaymentProfile(clientId!, loanIds, period),
   });
 
   const contracts = useQuery({
@@ -83,7 +97,7 @@ export default function ClientFinancialProfilePage() {
         <>
         {allContracts.data && allContracts.data.cycles.length > 0 && (
           <div className="space-y-1">
-            <Select value={cycle ? cycle.rootId : "all"} onValueChange={(v) => { const p = new URLSearchParams(params); if (v === "all") p.delete("ciclo"); else p.set("ciclo", v); setParams(p, { replace: true }); }}>
+            <Select value={cycle ? cycle.rootId : "all"} onValueChange={(v) => setParam("ciclo", v === "all" ? null : v)}>
               <SelectTrigger aria-label="Ciclo de empréstimo" className="h-9 text-sm"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">Todo o histórico</SelectItem>
@@ -94,6 +108,21 @@ export default function ClientFinancialProfilePage() {
                 ))}
               </SelectContent>
             </Select>
+            <Select value={periodMode} onValueChange={(v) => setParam("periodo", v === "tudo" ? null : v)}>
+              <SelectTrigger aria-label="Período" className="h-9 text-sm"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="tudo">Período: todo o histórico</SelectItem>
+                <SelectItem value="mes">Este mês</SelectItem>
+                <SelectItem value="personalizado">Período personalizado</SelectItem>
+              </SelectContent>
+            </Select>
+            {periodMode === "personalizado" && (
+              <div className="grid grid-cols-2 gap-2">
+                <Input type="date" aria-label="Data inicial" className="h-9" value={de} max={ate || undefined} onChange={(e) => setParam("de", e.target.value || null)} />
+                <Input type="date" aria-label="Data final" className="h-9" value={ate} min={de || undefined} onChange={(e) => setParam("ate", e.target.value || null)} />
+              </div>
+            )}
+            {customInvalid && <p className="text-[11px] text-amber-700">Informe datas válidas (início até fim). Enquanto isso, mostrando todo o histórico.</p>}
             {cycle && <p className="text-[11px] text-muted-foreground">Pagamentos sem contrato vinculado não entram em nenhum ciclo.</p>}
           </div>
         )}
@@ -104,7 +133,7 @@ export default function ClientFinancialProfilePage() {
             <TabsTrigger value="contratos">Contratos</TabsTrigger>
           </TabsList>
           <TabsContent value="resumo">
-            <FinancialProfileView profile={profile.data} />
+            <FinancialProfileView profile={profile.data} periodLabel={periodLabel} scopeLabel={cycle ? "ciclo" : "histórico"} />
           </TabsContent>
           <TabsContent value="pagamentos">
             {payments.isError ? (
@@ -112,7 +141,10 @@ export default function ClientFinancialProfilePage() {
             ) : !payments.data ? (
               <Card><CardContent className="p-4 text-sm text-muted-foreground">Calculando…</CardContent></Card>
             ) : (
-              <PaymentProfileView profile={payments.data} />
+              <>
+                {periodLabel && <p className="mb-2 text-[11px] text-muted-foreground">Parcelas com vencimento de {periodLabel}, com a situação atual de cada uma.</p>}
+                <PaymentProfileView profile={payments.data} />
+              </>
             )}
           </TabsContent>
           <TabsContent value="contratos">
@@ -121,7 +153,10 @@ export default function ClientFinancialProfilePage() {
             ) : !contracts.data ? (
               <Card><CardContent className="p-4 text-sm text-muted-foreground">Calculando…</CardContent></Card>
             ) : (
-              <ContractsProfileView profile={contracts.data} />
+              <>
+                {periodLabel && <p className="mb-2 text-[11px] text-muted-foreground">Operações realizadas de {periodLabel}; situação atual de cada contrato.</p>}
+                <ContractsProfileView profile={period ? filterContractsByPeriod(contracts.data, period) : contracts.data} />
+              </>
             )}
           </TabsContent>
         </Tabs>

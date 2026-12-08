@@ -63,7 +63,7 @@ export function lateDaysBetween(due: string, paid: string, paymentType: string):
 }
 
 export function computePaymentProfile(input: {
-  clientId: string; today: string; loans: PayLoan[]; installments: PayInstallment[]; events: PayEvent[];
+  clientId: string; today: string; fromDate?: string; loans: PayLoan[]; installments: PayInstallment[]; events: PayEvent[];
 }): PaymentProfile {
   const loans = new Map(input.loans.filter((l) => l.client_id === input.clientId && l.status !== "cancelled").map((l) => [l.id, l]));
   const hasSuccessor = new Set(input.loans.map((l) => l.renewed_from_loan_id).filter(Boolean) as string[]);
@@ -81,6 +81,7 @@ export function computePaymentProfile(input: {
     if (!loan || i.is_penalty || i.status === "cancelled" || i.status === "renegotiated") continue;
     const dueDate = i.due_date.slice(0, 10);
     if (dueDate > input.today) continue;
+    if (input.fromDate && dueDate < input.fromDate) continue;
 
     if (i.status === "paid") {
       const evs = byLoan.get(i.loan_id) ?? [];
@@ -150,7 +151,7 @@ async function fetchAll<T>(build: (a: number, b: number) => any): Promise<T[]> {
   }
 }
 
-export async function fetchClientPaymentProfile(clientId: string, loanIds?: string[]): Promise<PaymentProfile> {
+export async function fetchClientPaymentProfile(clientId: string, loanIds?: string[], period?: { from: string; to: string }): Promise<PaymentProfile> {
   const allLoans = await fetchAll<PayLoan>((a, b) => supabase.from("loans")
     .select("id,client_id,status,payment_type,created_at,renewed_from_loan_id,is_imported_ongoing")
     .eq("client_id", clientId).order("created_at").order("id").range(a, b));
@@ -166,5 +167,8 @@ export async function fetchClientPaymentProfile(clientId: string, loanIds?: stri
   const events = await fetchAll<PayEvent>((a, b) => supabase.from("daily_events")
     .select("id,event_type,origin,loan_id,cash_date,created_at,reversed_at,metadata")
     .eq("client_id", clientId).eq("event_type", "pagamento").order("created_at").order("id").range(a, b));
-  return computePaymentProfile({ clientId, today: localToday(), loans, installments, events });
+  const today = localToday();
+  // Período: parcelas com vencimento dentro dele (até hoje), com a situação atual.
+  return computePaymentProfile({ clientId, loans, installments, events,
+    today: period && period.to < today ? period.to : today, fromDate: period?.from });
 }

@@ -37,6 +37,7 @@ export interface ProfileLoan {
   remaining_balance: unknown;
   status: string;
   created_at: string;
+  loan_date?: string | null;
   renewed_from_loan_id?: string | null;
   is_imported_ongoing?: boolean | null;
   amount_already_paid?: unknown;
@@ -52,6 +53,7 @@ export interface ProfileEvent {
   reversed_at?: string | null;
   metadata?: Record<string, unknown> | null;
   created_at?: string;
+  cash_date?: string | null;
 }
 export interface ProfileRenegotiation {
   original_loan_id: string;
@@ -277,13 +279,50 @@ async function fetchAll<T>(build: (from: number, to: number) => PromiseLike<{ da
 
 /** Busca (somente leitura, sob as permissões do usuário) e calcula o perfil. */
 /** loanIds: restringe a um ciclo (contratos, seus eventos e renegociações). */
-export async function fetchClientFinancialProfile(clientId: string, loanIds?: string[]): Promise<ClientFinancialProfile> {
+export interface Period { from: string; to: string }
+
+const dayBefore = (d: string) => { const x = new Date(`${d}T12:00:00`); x.setDate(x.getDate() - 1);
+  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`; };
+
+/** Histórico como estava ao fim do dia `date` (contratos e eventos até essa data). */
+function cutAt(input: ClientFinancialInput, date: string): ClientFinancialInput {
+  const loans = input.loans.filter((l) => (l.loan_date ?? l.created_at).slice(0, 10) <= date);
+  const ids = new Set(loans.map((l) => l.id));
+  return { clientId: input.clientId, loans,
+    events: input.events.filter((e) => (e.cash_date ?? e.created_at ?? "").slice(0, 10) <= date),
+    renegotiations: input.renegotiations.filter((r) => !r.new_loan_id || ids.has(r.new_loan_id)) };
+}
+const worst = (a: IndicatorStatus, b: IndicatorStatus): IndicatorStatus =>
+  a === "indisponivel" || b === "indisponivel" ? "indisponivel" : a === "parcial" || b === "parcial" ? "parcial" : "completo";
+function diff(a: Indicator, b: Indicator): Indicator {
+  const status = worst(a.status, b.status);
+  const value = a.value === null || b.value === null ? null : Math.round(a.value * 100 - b.value * 100) / 100;
+  return { value: status === "indisponivel" ? null : value, status: value === null ? "indisponivel" : status, notes: [...new Set([...a.notes, ...b.notes])] };
+}
+
+/**
+ * Movimentações do período = acumulado até o fim − acumulado até a véspera.
+ * A apropriação juros-primeiro roda sobre todo o histórico anterior, nunca
+ * sobre os pagamentos do período isolados. Saldo devedor e percentual seguem
+ * o perfil acumulado (atual).
+ */
+export function computePeriodFinancialProfile(input: ClientFinancialInput, period: Period): ClientFinancialProfile {
+  const full = computeClientFinancialProfile(input);
+  const end = computeClientFinancialProfile(cutAt(input, period.to));
+  const start = computeClientFinancialProfile(cutAt(input, dayBefore(period.from)));
+  const k = ["capitalOriginal", "capitalAdicional", "capitalTotal", "capitalRecuperado", "jurosRecebidos", "multasRecebidas", "totalRecebido"] as const;
+  const out = { ...full };
+  for (const key of k) out[key] = diff(end[key], start[key]);
+  return out;
+}
+
+export async function fetchClientFinancialProfile(clientId: string, loanIds?: string[], period?: Period): Promise<ClientFinancialProfile> {
   const loans = await fetchAll<ProfileLoan>((a, b) => supabase.from("loans")
-    .select("id,client_id,admin_id,amount,total_amount,remaining_balance,status,created_at,renewed_from_loan_id,is_imported_ongoing,amount_already_paid")
+    .select("id,client_id,admin_id,amount,total_amount,remaining_balance,status,created_at,loan_date,renewed_from_loan_id,is_imported_ongoing,amount_already_paid")
     .eq("client_id", clientId).order("created_at").order("id").range(a, b) as any);
   const ids = loans.map((l) => l.id);
   const events = await fetchAll<ProfileEvent>((a, b) => supabase.from("daily_events")
-    .select("id,event_type,origin,client_id,loan_id,amount_in,amount_out,reversed_at,metadata,created_at")
+    .select("id,event_type,origin,client_id,loan_id,amount_in,amount_out,reversed_at,metadata,created_at,cash_date")
     .eq("client_id", clientId)
     .in("event_type", ["pagamento", "recebimento_multa", "renovacao", "emprestimo_novo"])
     .order("created_at").order("id").range(a, b) as any);
@@ -292,10 +331,12 @@ export async function fetchClientFinancialProfile(clientId: string, loanIds?: st
     .in("original_loan_id", ids).order("created_at").order("id").range(a, b) as any) : [];
   if (loanIds) {
     const set = new Set(loanIds);
-    return computeClientFinancialProfile({ clientId,
+    const scoped = { clientId,
       loans: loans.filter((l) => set.has(l.id)),
       events: events.filter((e) => !!e.loan_id && set.has(e.loan_id)),
-      renegotiations: renegotiations.filter((r) => set.has(r.original_loan_id)) });
+      renegotiations: renegotiations.filter((r) => set.has(r.original_loan_id)) };
+    return period ? computePeriodFinancialProfile(scoped, period) : computeClientFinancialProfile(scoped);
   }
-  return computeClientFinancialProfile({ clientId, loans, events, renegotiations });
+  const input = { clientId, loans, events, renegotiations };
+  return period ? computePeriodFinancialProfile(input, period) : computeClientFinancialProfile(input);
 }

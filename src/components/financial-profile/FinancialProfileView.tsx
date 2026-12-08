@@ -42,7 +42,8 @@ function Metric({ label, ind, kind = "money", testId, text }: { label: string; i
   );
 }
 
-export default function FinancialProfileView({ profile: p }: { profile: ClientFinancialProfile }) {
+export default function FinancialProfileView({ profile: p, periodLabel, scopeLabel = "histórico" }: { profile: ClientFinancialProfile; periodLabel?: string; scopeLabel?: string }) {
+  const sfx = periodLabel ? " (no período)" : "";
   const cap = p.capitalTotal, jur = p.jurosRecebidos;
   const known = cap.value !== null && jur.value !== null;
   const bothComplete = known && cap.status === "completo" && jur.status === "completo";
@@ -51,21 +52,26 @@ export default function FinancialProfileView({ profile: p }: { profile: ClientFi
 
   return (
     <div className="space-y-3">
+      {periodLabel && (
+        <p data-testid="period-note" className="text-[11px] text-muted-foreground">
+          Movimentações de {periodLabel}, calculadas sobre todo o histórico anterior. Saldo devedor é o atual; o percentual é acumulado.
+        </p>
+      )}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-        <Metric label="Capital original emprestado" ind={p.capitalOriginal} testId="m-capitalOriginal" />
-        <Metric label="Capital adicional liberado" ind={p.capitalAdicional} testId="m-capitalAdicional" />
-        <Metric label="Capital total emprestado" ind={p.capitalTotal} testId="m-capitalTotal" />
-        <Metric label="Capital recuperado" ind={p.capitalRecuperado} testId="m-capitalRecuperado" />
-        <Metric label="Juros efetivamente recebidos" ind={p.jurosRecebidos} testId="m-jurosRecebidos" />
-        <Metric label="Multas recebidas" ind={p.multasRecebidas} testId="m-multasRecebidas" />
-        <Metric label="Total recebido" ind={p.totalRecebido} testId="m-totalRecebido" />
+        <Metric label={"Capital original emprestado" + sfx} ind={p.capitalOriginal} testId="m-capitalOriginal" />
+        <Metric label={"Capital adicional liberado" + sfx} ind={p.capitalAdicional} testId="m-capitalAdicional" />
+        <Metric label={"Capital total emprestado" + sfx} ind={p.capitalTotal} testId="m-capitalTotal" />
+        <Metric label={"Capital recuperado" + sfx} ind={p.capitalRecuperado} testId="m-capitalRecuperado" />
+        <Metric label={"Juros efetivamente recebidos" + sfx} ind={p.jurosRecebidos} testId="m-jurosRecebidos" />
+        <Metric label={"Multas recebidas" + sfx} ind={p.multasRecebidas} testId="m-multasRecebidas" />
+        <Metric label={"Total recebido" + sfx} ind={p.totalRecebido} testId="m-totalRecebido" />
         <Metric label="Saldo devedor atual" ind={p.saldoDevedor} testId="m-saldoDevedor" />
-        <Metric label="Juros sobre o capital" ind={p.percentualJuros} kind="percent" testId="m-percentualJuros" text={displayPercent(p)} />
+        <Metric label={`Juros sobre o capital (acumulado do ${scopeLabel})`} ind={p.percentualJuros} kind="percent" testId="m-percentualJuros" text={displayPercent(p)} />
       </div>
 
       <Card>
         <CardContent className="space-y-2 p-3">
-          <p className="text-sm font-semibold">Capital emprestado × juros recebidos</p>
+          <p className="text-sm font-semibold">Capital emprestado × juros recebidos{sfx}</p>
           {!known ? (
             <p className="text-xs text-muted-foreground">Comparação indisponível: faltam dados no histórico.</p>
           ) : (
@@ -78,7 +84,7 @@ export default function FinancialProfileView({ profile: p }: { profile: ClientFi
                   </div>
                 </div>
               ))}
-              {exceed > 0 && (
+              {exceed > 0 && !periodLabel && (
                 <p data-testid="exceed" className="rounded-md bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-700">
                   Os juros recebidos superaram o capital emprestado em {formatCurrency(exceed)}.
                 </p>

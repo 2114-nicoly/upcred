@@ -33,3 +33,22 @@ describe("ciclos", () => {
     expect(p.settled).toBe(1);
   });
 });
+import { computePeriodFinancialProfile, computeClientFinancialProfile } from "./client-financial-profile";
+describe("período", () => {
+  it("usa histórico anterior na apropriação juros-primeiro", () => {
+    // 1000 → total 1200; pagou 200 em jan (juros) e 300 em fev: fev = 300 de capital, 0 de juros.
+    const input = { clientId: "c", renegotiations: [],
+      loans: [{ id: "a", client_id: "c", amount: 1000, total_amount: 1200, remaining_balance: 700, status: "open", created_at: "2026-01-01T00:00:00Z" }],
+      events: [
+        { id: "1", event_type: "pagamento", loan_id: "a", client_id: "c", amount_in: 200, cash_date: "2026-01-10" },
+        { id: "2", event_type: "pagamento", loan_id: "a", client_id: "c", amount_in: 300, cash_date: "2026-02-10" },
+      ] };
+    const p = computePeriodFinancialProfile(input, { from: "2026-02-01", to: "2026-02-28" });
+    expect(p.jurosRecebidos.value).toBe(0);
+    expect(p.capitalRecuperado.value).toBe(300);
+    expect(p.totalRecebido.value).toBe(300);
+    expect(p.capitalTotal.value).toBe(0);
+    expect(p.saldoDevedor.value).toBe(700);
+    expect(p.percentualJuros.value).toBe(computeClientFinancialProfile(input).percentualJuros.value);
+  });
+});
