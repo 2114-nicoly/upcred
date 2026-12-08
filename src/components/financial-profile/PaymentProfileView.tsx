@@ -53,6 +53,9 @@ export default function PaymentProfileView({ profile: p }: { profile: PaymentPro
               </div>
             </>
           )}
+          {!!p.historicalUnknown && (
+            <p data-testid="p-hist-unknown" className="text-[11px] text-muted-foreground">Situação histórica indisponível: {p.historicalUnknown} parcela(s).</p>
+          )}
           {p.notes.map((n) => <p key={n} className="text-[11px] text-amber-700">{n}</p>)}
         </CardContent>
       </Card>

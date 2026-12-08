@@ -55,13 +55,13 @@ function OpRow({ op }: { op: ContractOp }) {
   );
 }
 
-export default function ContractsProfileView({ profile: p }: { profile: ContractsProfile }) {
+export default function ContractsProfileView({ profile: p, inPeriod = false }: { profile: ContractsProfile; inPeriod?: boolean }) {
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         <Stat label="Início do relacionamento" value={fmtDate(p.relationshipStart)} testId="c-start" />
         <Stat label="Empréstimos originais" value={String(p.originals)} testId="c-orig" />
-        <Stat label="Ativos" value={String(p.active)} testId="c-active" />
+        <Stat label={inPeriod ? "Iniciados no período e ainda ativos" : "Ativos"} value={String(p.active)} testId="c-active" />
         <Stat label="Quitados (sem renovação)" value={String(p.settled)} testId="c-paid" />
         <Stat label="Renovações" value={String(p.renewals)} testId="c-renew" />
         <Stat label="Renegociações" value={String(p.renegotiations)} testId="c-reneg" />

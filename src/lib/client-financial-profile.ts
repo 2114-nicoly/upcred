@@ -77,6 +77,8 @@ export interface ClientFinancialProfile {
   totalRecebido: Indicator;
   saldoDevedor: Indicator;
   percentualJuros: Indicator;
+  /** Pagamentos do cliente sem contrato vinculado (preenchido na busca). */
+  unlinkedPayments?: number;
 }
 
 const ACTIVE = new Set(["open", "overdue"]);
@@ -367,14 +369,15 @@ export async function fetchClientFinancialProfile(clientId: string, loanIds?: st
   const renegotiations = ids.length ? await fetchAll<ProfileRenegotiation>((a, b) => supabase.from("loan_renegotiations")
     .select("original_loan_id,new_loan_id,released_to_client")
     .in("original_loan_id", ids).order("created_at").order("id").range(a, b) as any) : [];
+  const unlinkedPayments = events.filter((e) => e.event_type === "pagamento" && !e.reversed_at && !e.loan_id).length;
   if (loanIds) {
     const set = new Set(loanIds);
     const scoped = { clientId,
       loans: loans.filter((l) => set.has(l.id)),
       events: events.filter((e) => !!e.loan_id && set.has(e.loan_id)),
       renegotiations: renegotiations.filter((r) => set.has(r.original_loan_id)) };
-    return period ? computePeriodFinancialProfile(scoped, period) : computeClientFinancialProfile(scoped);
+    return { ...(period ? computePeriodFinancialProfile(scoped, period) : computeClientFinancialProfile(scoped)), unlinkedPayments };
   }
   const input = { clientId, loans, events, renegotiations };
-  return period ? computePeriodFinancialProfile(input, period) : computeClientFinancialProfile(input);
+  return { ...(period ? computePeriodFinancialProfile(input, period) : computeClientFinancialProfile(input)), unlinkedPayments };
 }

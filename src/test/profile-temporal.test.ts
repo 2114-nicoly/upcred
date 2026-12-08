@@ -48,3 +48,14 @@ describe("situação das parcelas na data final", () => {
     expect(r.overdueOpen.amount).toBe(60);
   });
 });
+
+describe("situação histórica indisponível", () => {
+  it("parcela paga sem detalhe e sem data fica fora, não como paga", () => {
+    const L = { id: "a", client_id: "c", status: "open", payment_type: "weekly", created_at: "2026-01-01T00:00:00Z" };
+    const at = stateAsOf({ loans: [L], events: [],
+      installments: [{ id: "x", loan_id: "a", amount: 100, paid_amount: 100, due_date: "2026-01-10", status: "paid", is_penalty: false, paid_at: null }] },
+      "2026-01-31", new Map([["a", "2026-01-01"]]));
+    expect(at.installments).toHaveLength(0);
+    expect(at.historicalUnknown).toBe(1);
+  });
+});

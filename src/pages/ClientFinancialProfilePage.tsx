@@ -123,7 +123,7 @@ export default function ClientFinancialProfilePage() {
               </div>
             )}
             {customInvalid && <p role="alert" className="text-[11px] text-amber-700">Informe uma data inicial e uma data final válidas (início até fim) para ver os resultados.</p>}
-            {cycle && <p className="text-[11px] text-muted-foreground">Pagamentos sem contrato vinculado não entram em nenhum ciclo.</p>}
+            {cycle && !!profile.data?.unlinkedPayments && <p data-testid="unlinked-note" className="text-[11px] text-muted-foreground">{profile.data.unlinkedPayments} pagamento(s) do cliente sem contrato vinculado ficaram fora deste ciclo.</p>}
           </div>
         )}
         {customInvalid ? null : <Tabs defaultValue="resumo">
@@ -155,7 +155,7 @@ export default function ClientFinancialProfilePage() {
             ) : (
               <>
                 {periodLabel && <p className="mb-2 text-[11px] text-muted-foreground">Operações realizadas de {periodLabel}; situação atual de cada contrato.</p>}
-                <ContractsProfileView profile={period ? filterContractsByPeriod(contracts.data, period) : contracts.data} />
+                <ContractsProfileView inPeriod={!!period} profile={period ? filterContractsByPeriod(contracts.data, period) : contracts.data} />
               </>
             )}
           </TabsContent>

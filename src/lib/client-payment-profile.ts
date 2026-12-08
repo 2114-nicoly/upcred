@@ -42,6 +42,8 @@ export interface PaymentProfile {
   partialPayments: { value: number; status: IndicatorStatus };
   overdueOpen: { count: number; amount: number };
   unknownPaidDate: number;
+  /** Parcelas cuja situação na data final não pôde ser reconstruída (fora das contagens). */
+  historicalUnknown?: number;
   status: IndicatorStatus;
   notes: string[];
 }
@@ -160,20 +162,27 @@ export function stateAsOf(input: { loans: PayLoan[]; installments: PayInstallmen
   }
   const detailed = new Set(input.events.flatMap((e) => ((e.metadata?.affected_installments ?? []) as any[]).map((a) => a?.installment_id)));
   const loanOf = new Map(loansAt.map((l) => [l.id, l]));
-  const installments = input.installments.filter((i) => kept.has(i.loan_id)).map((i) => {
+  const unknown = new Set<string>();
+  const installments = input.installments.filter((i) => kept.has(i.loan_id)).map((i): PayInstallment | null => {
     const loan = loanOf.get(i.loan_id)!;
     const reopened = i.status === "renegotiated" && loan.status !== "renegotiated";
     if (i.status === "cancelled" || (i.status === "renegotiated" && !reopened)) return i;
     if (!detailed.has(i.id)) {
-      // Sem detalhe por parcela: só paid_at decide; desconhecido permanece.
-      if (i.status === "paid" && i.paid_at && day(i.paid_at) > asOf) return { ...i, status: "pending", paid_amount: 0 };
+      // Sem detalhe por parcela: só paid_at decide; sem data, a situação histórica é indisponível.
+      if (i.status === "paid") {
+        if (!i.paid_at) { unknown.add(i.id); return null; }
+        return day(i.paid_at) > asOf ? { ...i, status: "pending", paid_amount: 0 } : i;
+      }
+      if (cents(i.paid_amount) > 0) { unknown.add(i.id); return null; }
       return reopened ? { ...i, status: "pending" } : i;
     }
     if (paidBy.has(i.id)) return { ...i, status: "paid" };
     const paid = applied.get(i.id) ?? 0;
     return { ...i, status: paid > 0 ? "partial" : "pending", paid_amount: paid };
   });
-  return { loans: loansAt, installments, events };
+  // Só conta as que vencem até a data; as demais não aparecem no período.
+  const historicalUnknown = input.installments.filter((i) => unknown.has(i.id) && i.due_date.slice(0, 10) <= asOf).length;
+  return { loans: loansAt, installments: installments.filter(Boolean) as PayInstallment[], events, historicalUnknown };
 }
 
 function localToday(): string {
@@ -213,8 +222,15 @@ export async function fetchClientPaymentProfile(clientId: string, loanIds?: stri
     const dates = await fetchAll<{ id: string; loan_date: string | null; created_at: string }>((a, b) => supabase.from("loans")
       .select("id,loan_date,created_at").eq("client_id", clientId).order("created_at").order("id").range(a, b));
     const loanDates = new Map(dates.map((d) => [d.id, (d.loan_date ?? d.created_at).slice(0, 10)]));
-    const at = stateAsOf({ loans, installments, events }, period.to, loanDates);
-    return computePaymentProfile({ clientId, ...at, today: period.to, fromDate: period.from });
+    const { historicalUnknown, ...at } = stateAsOf({ loans, installments, events }, period.to, loanDates);
+    const unknownInPeriod = installments.filter((i) => i.due_date.slice(0, 10) >= period.from && i.due_date.slice(0, 10) <= period.to
+      && !at.installments.some((x) => x.id === i.id) && at.loans.some((l) => l.id === i.loan_id) && !i.is_penalty).length;
+    const r = computePaymentProfile({ clientId, ...at, today: period.to, fromDate: period.from });
+    if (!unknownInPeriod) return r;
+    const note = `${unknownInPeriod} parcela(s) sem situação histórica disponível ficaram fora das contagens.`;
+    const st = (s: IndicatorStatus): IndicatorStatus => (s === "completo" ? "parcial" : s);
+    return { ...r, historicalUnknown: unknownInPeriod, status: st(r.status), notes: [note, ...r.notes],
+      punctuality: { ...r.punctuality, status: st(r.punctuality.status), notes: [note, ...r.punctuality.notes] } };
   }
   return computePaymentProfile({ clientId, loans, installments, events, today, fromDate: period?.from });
 }
