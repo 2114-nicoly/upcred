@@ -61,7 +61,7 @@ function Cycle({ cycle: c, number, initialDates }: { cycle: ContractCycle; numbe
   const [open, setOpen] = useState(active);
   return <section className={`border-t py-3 ${active ? "border-primary" : "border-border"}`}>
     <Button type="button" variant="ghost" onClick={() => setOpen(!open)} aria-expanded={open} className="h-auto w-full items-start justify-start gap-2 whitespace-normal px-0 py-1 text-left">
-      <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Ciclo {number}</span><span className="block text-[11px] text-muted-foreground">Início {fmtDate(c.startDate)} · {c.ops.length} operação(ões)</span></span>
+      <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Ciclo {number}</span><span className="block text-[11px] text-muted-foreground">Início {fmtDate(c.startDate)} · {c.ops.length} operação(ões)</span>{c.capitalReference && <span data-testid="cycle-capital-reference" className="block text-[11px] text-muted-foreground">Capital de referência: {c.capitalReference.value === null ? "Indisponível" : `${c.capitalReference.status === "parcial" ? "no mínimo " : ""}${formatCurrency(c.capitalReference.value)}`}</span>}</span>
       <Badge variant="outline" className={`max-w-[45%] whitespace-normal text-left text-[10px] ${active ? "border-primary text-primary" : ""}`}>{active ? "Ciclo ativo" : c.situation}</Badge>
       <ChevronDown className={`mt-1 h-4 w-4 shrink-0 transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
     </Button>

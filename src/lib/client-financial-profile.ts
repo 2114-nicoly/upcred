@@ -82,6 +82,8 @@ export interface ClientFinancialProfile {
   capitalOriginal: Indicator;
   capitalAdicional: Indicator;
   capitalTotal: Indicator;
+  /** Maior capital efetivamente disponibilizado em cada ciclo, somado entre ciclos independentes. */
+  capitalReferencia?: Indicator;
   capitalRecuperado: Indicator;
   jurosRecebidos: Indicator;
   multasRecebidas: Indicator;
@@ -139,7 +141,7 @@ export function computeClientFinancialProfile(input: ClientFinancialInput, opts:
 
   const n = {
     capOrig: new Set<string>(), capAdd: new Set<string>(), split: new Set<string>(),
-    received: new Set<string>(), penalty: new Set<string>(), balance: new Set<string>(),
+    received: new Set<string>(), penalty: new Set<string>(), balance: new Set<string>(), capRef: new Set<string>(),
   };
   let capOrig = 0, capAdd = 0, capAddUnknown = false;
 
@@ -283,6 +285,23 @@ export function computeClientFinancialProfile(input: ClientFinancialInput, opts:
     return { bLo, bHi, cLo, cHi };
   };
 
+  // ---- Capital de referência: maior capital realmente exposto em cada ciclo.
+  // Capital recuperado e reemprestado na renovação não soma de novo; juros e
+  // dívida incorporados nunca aumentam a referência (capBase já os exclui).
+  const cycleRef = new Map<string, number>(), rootOfLoan = new Map<string, string>();
+  let refUnknown = false;
+  const trackRef = (l: ProfileLoan, cap: number | null, proven = true) => {
+    const root = rootOfLoan.get(renegByNew.get(l.id)?.original_loan_id ?? l.renewed_from_loan_id ?? "") ?? l.id;
+    rootOfLoan.set(l.id, root);
+    if (root === l.id) { cap = toCents(l.amount); proven = cap !== null; }
+    if (!proven) {
+      refUnknown = true;
+      n.capRef.add(root === l.id ? "Contrato sem valor principal válido."
+        : "Renovação sem composição comprovada do aumento de capital; apenas o capital comprovado entra na referência.");
+    }
+    if (cap !== null) cycleRef.set(root, Math.max(cycleRef.get(root) ?? 0, cap));
+  };
+
   for (const l of loans) {
     const total = toCents(l.total_amount);
     const amount = toCents(l.amount);
@@ -300,6 +319,7 @@ export function computeClientFinancialProfile(input: ClientFinancialInput, opts:
         interest += total - amount; capRec += amount;
         state.set(l.id, { ok: true, capBase: amount, capRec: amount });
         bounds.set(l.id, { bLo: amount, bHi: amount, cLo: amount, cHi: amount });
+        trackRef(l, amount);
         reconstructed++;
         continue;
       }
@@ -324,6 +344,7 @@ export function computeClientFinancialProfile(input: ClientFinancialInput, opts:
       splitPartial = true;
       const b = partialBounds(l, total, amount, receipts);
       bounds.set(l.id, b);
+      trackRef(l, b ? b.bLo : null, !!b && b.bLo === b.bHi);
       if (!b) maxUnknown = true;
       continue;
     }
@@ -339,6 +360,7 @@ export function computeClientFinancialProfile(input: ClientFinancialInput, opts:
     interest += i; capRec += c;
     state.set(l.id, { ok: true, capBase, capRec: c });
     bounds.set(l.id, { bLo: capBase, bHi: capBase, cLo: c, cHi: c });
+    trackRef(l, capBase);
   }
   if (!splitPartial) n.split.delete("Valor pago antes da importação sem divisão entre juros e capital.");
   if (reconstructed) n.split.add(`${reconstructed} contrato(s) importado(s) quitado(s) em dinheiro: juros = total contratado − principal.`);
@@ -359,22 +381,24 @@ export function computeClientFinancialProfile(input: ClientFinancialInput, opts:
 
   const capTotal = capOrig + capAdd;
   const pctPartial = splitPartial;
-  const pct = capTotal > 0 ? Math.round((interest / capTotal) * 10000) / 100 : null;
+  const capRef = [...cycleRef.values()].reduce((s, v) => s + v, 0);
+  const pct = capRef > 0 ? Math.round((interest / capRef) * 10000) / 100 : null;
   const pctInd: Indicator = pct === null
     ? { value: null, status: "indisponivel", notes: ["Sem capital emprestado."] }
     : { value: pct, status: pctPartial ? "parcial" : "completo", notes: [...n.split] };
-  const capComplete = !capAddUnknown && n.capOrig.size === 0;
+  const capComplete = !refUnknown;
   const withBounds = (ind: Indicator, exact: number, lo: number, hi: number): Indicator =>
     ind.status !== "parcial" || !boundedLoans ? ind
       : { ...ind, min: fromCents(exact + lo), max: maxUnknown ? null : fromCents(exact + hi) };
   if (pctPartial && pct !== null && capComplete && boundedLoans)
-    pctInd.min = Math.round(((interest + iMinP) / capTotal) * 10000) / 100;
+    pctInd.min = Math.round(((interest + iMinP) / capRef) * 10000) / 100;
 
   return {
     clientId,
     capitalOriginal: make(capOrig, n.capOrig.size > 0, n.capOrig),
     capitalAdicional: make(capAdd, capAddUnknown, n.capAdd),
     capitalTotal: make(capTotal, capAddUnknown || n.capOrig.size > 0, new Set([...n.capOrig, ...n.capAdd])),
+    capitalReferencia: make(capRef, refUnknown, n.capRef),
     capitalRecuperado: withBounds(make(capRec, splitPartial, n.split), capRec, cMinP, cMaxP),
     jurosRecebidos: withBounds(make(interest, splitPartial, n.split), interest, iMinP, iMaxP),
     multasRecebidas: make(penalties, true, n.penalty),
@@ -449,7 +473,7 @@ export function computePeriodFinancialProfile(input: ClientFinancialInput, perio
   const payEnd = computeClientFinancialProfile(cutAt(temporal, period.to, true), noRec);
   const payStart = computeClientFinancialProfile(cutAt(temporal, before, true), noRec);
   const out = { ...full };
-  for (const key of ["capitalOriginal", "capitalAdicional", "capitalTotal"] as const) out[key] = diff(capEnd[key], capStart[key]);
+  for (const key of ["capitalOriginal", "capitalAdicional", "capitalTotal", "capitalReferencia"] as const) out[key] = diff(capEnd[key], capStart[key]);
   for (const key of ["capitalRecuperado", "jurosRecebidos", "multasRecebidas", "totalRecebido"] as const) out[key] = diff(payEnd[key], payStart[key]);
 
   // Pagamentos antecipados não confiáveis: contam na data do contrato, sinalizados.
@@ -490,7 +514,7 @@ export function buildClientFinancialProfile(data: ClientProfileData, loanIds?: s
   }
   if (result && loans.some(l => initialReference.has(l.id))) {
     const note = "Capital inicial do Marco Zero: valor original do contrato acompanhado, usado como referência analítica.";
-    for (const key of ["capitalOriginal", "capitalTotal"] as const)
+    for (const key of ["capitalOriginal", "capitalTotal", "capitalReferencia"] as const)
       result[key] = { ...result[key], notes: [...result[key].notes, note] };
   }
   return result;

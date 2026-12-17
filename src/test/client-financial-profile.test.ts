@@ -150,3 +150,60 @@ describe("Perfil Financeiro do Cliente", () => {
     expect(p.percentualJuros.value).toBe(17);
   });
 });
+
+describe("Capital de referência por ciclo", () => {
+  const renewal = (id: string, newId: string, out: number, paid: number): ProfileEvent =>
+    ({ id, event_type: "renovacao", client_id: C, loan_id: newId, amount_out: out, metadata: { new_loan_id: newId, renew_paid_amount: paid } });
+  const chain = (released2: number, amount2: number) => {
+    // L1: R$ 1.000 + 200 de juros; cliente paga R$ 600 normais (500 capital + 100 juros) e renova.
+    const L2 = loan({ id: "L2", amount: amount2, total_amount: amount2 * 1.2, renewed_from_loan_id: "L1", status: "open", created_at: "2026-02-01" });
+    return calc({ clientId: C, loans: [loan({ id: "L1" }), L2],
+      events: [pay("L1", 600), renewal("R", "L2", released2, 0)], renegotiations: [] });
+  };
+  it("renovação com reposição do capital recuperado mantém a referência", () => {
+    const p = chain(500, 1100); // 500 de capital pendente + 100 de juros incorporados + 500 liberados
+    expect(p.capitalTotal.value).toBe(1500);
+    expect(p.capitalReferencia.value).toBe(1000);
+    expect(p.capitalReferencia.status).toBe("completo");
+    expect(p.percentualJuros.value).toBe(10); // 100 de juros / 1.000
+  });
+  it("renovação por valor menor mantém a referência; aumento real soma só o excedente", () => {
+    expect(chain(200, 800).capitalReferencia.value).toBe(1000);
+    expect(chain(700, 1300).capitalReferencia.value).toBe(1200); // 500 pendentes + 700 novos
+  });
+  it("juros incorporados não aumentam a referência e ciclos independentes somam", () => {
+    const L2 = loan({ id: "L2", amount: 1200, total_amount: 1440, renewed_from_loan_id: "L1", status: "paid", created_at: "2026-02-01" });
+    const p = calc({ clientId: C, loans: [loan({ id: "L1" }), L2, loan({ id: "N", amount: 300, total_amount: 360, created_at: "2026-03-01" })],
+      events: [renewal("R", "L2", 0, 0)], renegotiations: [] });
+    expect(p.capitalReferencia.value).toBe(1300); // 1.000 (dívida de 1.200 incorporada não conta) + 300
+  });
+  it("exemplo: R$ 500 de juros em renovações sobre R$ 1.000 = 50%", () => {
+    const loans = [loan({ id: "L1" })]; const events: ProfileEvent[] = [];
+    for (let i = 2; i <= 6; i++) {
+      loans.push(loan({ id: `L${i}`, renewed_from_loan_id: `L${i - 1}`, created_at: `2026-0${i}-01` }));
+      events.push(renewal(`R${i}`, `L${i}`, 0, 100), pay(`L${i - 1}`, 100, { origin: "renovacao", metadata: { renewal_event_id: `R${i}` } }));
+    }
+    const p = calc({ clientId: C, loans, events, renegotiations: [] });
+    expect(p.capitalReferencia.value).toBe(1000);
+    expect(p.jurosRecebidos.value).toBe(500);
+    expect(p.percentualJuros.value).toBe(50);
+  });
+  it("aumento sem composição comprovada não é inventado: referência anterior, sinalizada", () => {
+    const L2 = loan({ id: "L2", amount: 1500, total_amount: 1800, renewed_from_loan_id: "L1", status: "open", created_at: "2026-02-01" });
+    const p = calc({ clientId: C, loans: [loan({ id: "L1" }), L2], events: [], renegotiations: [] });
+    expect(p.capitalReferencia.value).toBe(1000);
+    expect(p.capitalReferencia.status).toBe("parcial");
+  });
+  it("renovação estornada (evento revertido e contrato cancelado) não altera a referência", () => {
+    const L2 = loan({ id: "L2", amount: 1300, total_amount: 1560, renewed_from_loan_id: "L1", status: "cancelled", created_at: "2026-02-01" });
+    const p = calc({ clientId: C, loans: [loan({ id: "L1", status: "open" }), L2],
+      events: [{ ...renewal("R", "L2", 700, 0), reversed_at: "2026-02-02" }], renegotiations: [] });
+    expect(p.capitalReferencia.value).toBe(1000);
+  });
+  it("período: só o aumento de referência ocorrido no período", () => {
+    const L2 = loan({ id: "L2", amount: 1300, total_amount: 1560, renewed_from_loan_id: "L1", status: "open", created_at: "2026-02-01", loan_date: "2026-02-01" });
+    const input = { clientId: C, loans: [loan({ id: "L1", loan_date: "2026-01-01" }), L2],
+      events: [pay("L1", 600, { cash_date: "2026-01-15" }), { ...renewal("R", "L2", 700, 0), cash_date: "2026-02-01" }], renegotiations: [] };
+    expect(computePeriodFinancialProfile(input, { from: "2026-02-01", to: "2026-02-28" }).capitalReferencia.value).toBe(200);
+  });
+});

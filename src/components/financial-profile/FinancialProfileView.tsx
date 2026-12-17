@@ -52,10 +52,11 @@ function Explain({ ind, kind }: { ind: Indicator; kind: "money" | "percent" }) {
 /** Uses the already-computed percentage; period amounts are not its accumulated basis. */
 export function interestPerHundred(p: ClientFinancialProfile, inPeriod = false): { value: number; minimum: boolean } | null {
   const percent = p.percentualJuros;
+  const capRef = p.capitalReferencia ?? p.capitalTotal;
   const complete = percent.status === "completo" && percent.value !== null && Number.isFinite(percent.value)
-    && (inPeriod || [p.capitalTotal, p.jurosRecebidos].every((i) => i.status === "completo" && i.value !== null));
+    && (inPeriod || [capRef, p.jurosRecebidos].every((i) => i.status === "completo" && i.value !== null));
   if (complete && percent.value !== null) return { value: percent.value, minimum: false };
-  const capitalComplete = inPeriod || (p.capitalTotal.status === "completo" && p.capitalTotal.value !== null);
+  const capitalComplete = inPeriod || (capRef.status === "completo" && capRef.value !== null);
   if (capitalComplete && percent.status === "parcial" && percent.min != null && Number.isFinite(percent.min) && percent.min > 0) {
     return { value: percent.min, minimum: true };
   }
@@ -110,7 +111,7 @@ export default function FinancialProfileView({ profile: p, accumulatedProfile, p
   const accumulatedContext = `É acumulado ${scope}, mesmo quando você escolhe um período. Não é calculado apenas com os valores do período.`;
   const perHundred = interestPerHundred(p, !!periodLabel);
   const interpretation = perHundred
-    ? `A cada R$ 100 emprestados, você recebeu ${perHundred.minimum ? "no mínimo " : ""}${formatCurrency(perHundred.value)} em juros.${periodLabel || scopeLabel === "ciclo" ? ` Esse valor considera o acumulado ${scope}.` : ""}`
+    ? `A cada R$ 100 de capital de referência, você recebeu ${perHundred.minimum ? "no mínimo " : ""}${formatCurrency(perHundred.value)} em juros.${periodLabel || scopeLabel === "ciclo" ? ` Esse valor considera o acumulado ${scope}.` : ""}`
     : undefined;
 
   return (
@@ -124,23 +125,23 @@ export default function FinancialProfileView({ profile: p, accumulatedProfile, p
         </p>
       )}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <Metric label={"Total emprestado" + sfx} explanation="Soma dos empréstimos iniciais com o dinheiro extra liberado depois. Não inclui juros contratados nem conta de novo a dívida transferida para outro contrato." context={moneyContext} ind={p.capitalTotal} testId="m-capitalTotal" />
+        <Metric label={"Capital de referência" + sfx} explanation="Maior valor de dinheiro seu que esteve efetivamente com o cliente em cada ciclo, somando os ciclos independentes. Capital devolvido e emprestado de novo numa renovação não conta outra vez; só um aumento real acima da referência anterior entra. Juros, multas e dívidas incorporadas não aumentam a referência. Exemplo: R$ 1.000 renovados várias vezes continuam R$ 1.000; se o capital subir de fato para R$ 1.200, a referência passa a R$ 1.200." context={moneyContext} ind={p.capitalReferencia ?? p.capitalTotal} testId="m-capitalReferencia" />
         <Metric label={"Total pago pelo cliente" + sfx} explanation="Soma dos pagamentos recebidos, incluindo devolução do dinheiro emprestado, juros e multas. Descontos e dívidas transferidas para outro contrato não são pagamentos. Na visão histórica, só estornos feitos até a data final invalidam o pagamento; na visão atual, pagamentos estornados ficam fora." context={moneyContext} ind={p.totalRecebido} testId="m-totalRecebido" />
         <Metric label={"Juros já recebidos" + sfx} explanation="Parte dos pagamentos identificada como juros que você já recebeu. Juros apenas previstos no contrato não entram aqui. Não é lucro líquido: despesas não foram descontadas." context={moneyContext} ind={p.jurosRecebidos} testId="m-jurosRecebidos" />
         <Metric label={periodLabel ? "Quanto ainda deve (hoje, fora do período)" : "Quanto ainda deve"} explanation="Saldo que ainda falta pagar nos contratos ativos, conforme o saldo atual registrado. Não é apenas o dinheiro originalmente emprestado: pode incluir juros ainda devidos no contrato." context={`Mostra a dívida atual ${scope}, não a dívida em uma data passada. Multas pendentes são tratadas separadamente.`} ind={p.saldoDevedor} testId="m-saldoDevedor" />
       </div>
 
       <section className="space-y-3 border-y py-3" aria-label="Juros e comparação">
-        <Metric layout="plain" label={`Juros recebidos sobre o total emprestado (acumulado do ${scopeLabel})`} explanation="Compara os juros já recebidos com todo o dinheiro emprestado. Por exemplo: R$ 200 de juros recebidos sobre R$ 1.000 emprestados são 20%, ou R$ 20 de juros a cada R$ 100 emprestados. Pode passar de 100%. Não representa lucro líquido, pois não desconta despesas." context={accumulatedContext} interpretation={interpretation} ind={p.percentualJuros} kind="percent" testId="m-percentualJuros" text={displayPercent(p, !!periodLabel)} />
+        <Metric layout="plain" label={`Juros recebidos sobre o capital de referência (acumulado do ${scopeLabel})`} explanation="Compara os juros já recebidos com o capital de referência. Por exemplo: R$ 500 de juros recebidos sobre R$ 1.000 de capital de referência são 50%, ou R$ 50 de juros a cada R$ 100. Pode passar de 100%. Não representa lucro líquido, pois não desconta despesas." context={accumulatedContext} interpretation={interpretation} ind={p.percentualJuros} kind="percent" testId="m-percentualJuros" text={displayPercent(p, !!periodLabel)} />
 
         <div className="space-y-2">
-          <p className="text-xs font-semibold">Total emprestado × juros já recebidos (acumulado)</p>
+          <p className="text-xs font-semibold">Capital de referência × juros já recebidos (acumulado)</p>
           <p className="text-[11px] text-muted-foreground">Considera o acumulado {scope}, não apenas o período selecionado.</p>
           {!comparison ? (
             <p className="text-xs text-muted-foreground">Comparação indisponível: faltam dados no histórico.</p>
           ) : (
             <>
-              {[{ l: "Total emprestado", v: comparison.capital, width: comparison.capitalWidth, c: "bg-primary", minimum: false }, { l: "Juros já recebidos", v: comparison.interest, width: comparison.interestWidth, c: "bg-success", minimum: comparison.minimum }].map((r) => (
+              {[{ l: "Capital de referência", v: comparison.capital, width: comparison.capitalWidth, c: "bg-primary", minimum: false }, { l: "Juros já recebidos", v: comparison.interest, width: comparison.interestWidth, c: "bg-success", minimum: comparison.minimum }].map((r) => (
                 <div key={r.l}>
                   <div className="flex flex-wrap justify-between gap-x-2 text-[11px]"><span>{r.l}</span><span className="tabular-nums">{r.minimum ? "No mínimo " : ""}{formatCurrency(r.v)}</span></div>
                   <div className="h-2.5 overflow-hidden rounded-full bg-muted">
@@ -150,11 +151,11 @@ export default function FinancialProfileView({ profile: p, accumulatedProfile, p
               ))}
               {comparison.excess > 0 && (
                 <p data-testid="exceed" className="border-l-2 border-success pl-2 text-xs font-medium text-foreground">
-                  Os juros já recebidos superaram o total emprestado em {comparison.minimum ? "no mínimo " : ""}{formatCurrency(comparison.excess)}.
+                  Os juros já recebidos superaram o capital de referência em {comparison.minimum ? "no mínimo " : ""}{formatCurrency(comparison.excess)}.
                 </p>
               )}
               {comparison.minimum && (
-                <p className="text-[11px] text-muted-foreground">A barra de juros mostra somente o mínimo comprovado; o valor real pode ser maior.{comparison.excess === 0 ? " Esse mínimo não comprova que os juros superaram o total emprestado." : ""}</p>
+                <p className="text-[11px] text-muted-foreground">A barra de juros mostra somente o mínimo comprovado; o valor real pode ser maior.{comparison.excess === 0 ? " Esse mínimo não comprova que os juros superaram o capital de referência." : ""}</p>
               )}
             </>
           )}
@@ -167,6 +168,7 @@ export default function FinancialProfileView({ profile: p, accumulatedProfile, p
         <div className="mt-1 divide-y">
         <Metric layout="row" label={"Total dos empréstimos iniciais" + sfx} explanation="Soma do dinheiro emprestado no início de cada ciclo, sem os juros contratados. Por exemplo: dois empréstimos iniciais de R$ 500 somam R$ 1.000." context={moneyContext} ind={p.capitalOriginal} testId="m-capitalOriginal" />
         <Metric layout="row" label={"Dinheiro extra liberado nas renovações" + sfx} explanation="Dinheiro novo que o cliente recebeu ao renovar ou renegociar. Se uma dívida de R$ 600 passou para um novo contrato e o cliente recebeu mais R$ 200, só os R$ 200 entram aqui. A dívida transferida não é dinheiro novo." context={moneyContext} ind={p.capitalAdicional} testId="m-capitalAdicional" />
+        <Metric layout="row" label={"Total efetivamente liberado" + sfx} explanation="Soma dos empréstimos iniciais com o dinheiro extra liberado depois, contando cada liberação. Difere do capital de referência porque o capital devolvido e emprestado de novo aparece aqui outra vez. Não inclui juros contratados nem dívida transferida para outro contrato." context={moneyContext} ind={p.capitalTotal} testId="m-capitalTotal" />
         <Metric layout="row" label={"Dinheiro emprestado já recuperado" + sfx} explanation="Parte do que o cliente pagou que devolve o dinheiro emprestado. Não inclui juros nem multas. Uma dívida transferida para outro contrato não é dinheiro recuperado." context={moneyContext} ind={p.capitalRecuperado} testId="m-capitalRecuperado" />
         <Metric layout="row" label={"Multas já recebidas" + sfx} explanation="Soma das multas que o cliente pagou e que estão registradas no histórico. Multas apenas cobradas, mas ainda não pagas, não entram aqui." context={moneyContext} ind={p.multasRecebidas} testId="m-multasRecebidas" />
         </div>

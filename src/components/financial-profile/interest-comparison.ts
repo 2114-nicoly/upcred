@@ -2,7 +2,7 @@ import type { ClientFinancialProfile } from "@/lib/client-financial-profile";
 
 /** Presentation only: uses accumulated indicators, never period receipts. */
 export function resolveInterestComparison(p: ClientFinancialProfile) {
-  const capital = p.capitalTotal;
+  const capital = p.capitalReferencia ?? p.capitalTotal;
   const interest = p.jurosRecebidos;
   if (capital.status !== "completo" || capital.value === null || !Number.isFinite(capital.value) || capital.value <= 0) return null;
   const minimum = interest.status === "parcial";

@@ -57,5 +57,10 @@ describe("Marco Zero como seleção inicial de contratos", () => {
     expect(p.capitalAdicional.value).toBe(50);
     expect(p.capitalTotal.value).toBe(250);
     expect(p.totalRecebido.value).toBe(50);
+    // Ciclo: 83,33 de capital ainda pendente (20 pagos = 16,67 de capital) + 50 liberados = 133,33; mais 100 do novo empréstimo independente.
+    expect(p.capitalReferencia.value).toBe(233.33);
+    const cycle = contracts(d).cycles.find(c => c.loanIds.includes("later"));
+    expect(cycle?.capitalReference?.value).toBe(133.33); // Contratos alinhado ao Resumo do ciclo
+    expect(financial(d, cycle?.loanIds).capitalReferencia.value).toBe(133.33);
   });
 });

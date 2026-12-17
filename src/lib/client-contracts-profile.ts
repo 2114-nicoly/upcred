@@ -12,7 +12,7 @@
  * - Contratos cancelados aparecem com a situação, mas não entram nas contagens.
  */
 import { fetchClientProfileData, type ClientProfileData } from "@/lib/client-profile-data";
-import { toCents } from "@/lib/client-financial-profile";
+import { toCents, buildClientFinancialProfile, type Indicator } from "@/lib/client-financial-profile";
 import { prepareProfileZero, trackedProfileData, zeroCash, zeroCents, zeroDay, zeroInitialState } from "./client-profile-zero";
 import { profileEventsAt } from "./profile-event-time";
 
@@ -39,7 +39,9 @@ export interface ContractOp {
   closedBy: "renovacao" | "renegociacao" | null;
   initial?: boolean;
 }
-export interface ContractCycle { rootId: string; startDate: string; situation: string; loanIds: string[]; ops: ContractOp[]; stableNumber?: number }
+export interface ContractCycle { rootId: string; startDate: string; situation: string; loanIds: string[]; ops: ContractOp[]; stableNumber?: number;
+  /** Mesmo cálculo do Resumo, restrito ao ciclo (acumulado). */
+  capitalReference?: Indicator }
 export interface ContractsProfile {
   relationshipStart: string | null;
   originals: number; active: number; settled: number; renewals: number; renegotiations: number;
@@ -152,6 +154,7 @@ export function buildClientContractsProfile(data: ClientProfileData, loanIds?: s
     events, selected ? renegs.filter(r => selected.has(r.original_loan_id)) : renegs);
   for (const op of result.cycles.flatMap(c => c.ops)) if (initialReference.has(op.loanId))
     op.notes.push("Contrato inicial do Marco Zero: valor original usado como referência analítica, sem reconstruir renovações anteriores.");
+  for (const c of result.cycles) c.capitalReference = buildClientFinancialProfile(data, c.loanIds).capitalReferencia;
   return result;
 }
 
