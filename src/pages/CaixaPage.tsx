@@ -304,8 +304,13 @@ export default function CaixaPage() {
     const dayNet = useSnapshot
       ? froz("day_net", rawWorkerExpected - manualOut)
       : rawWorkerExpected - manualOut;
-    // Caixa Disponível no Final do Dia = inicial + movimento líquido do dia.
-    const finalCash = opening + dayNet;
+    // Caixa Disponível no Final do Dia: caixa aberto usa o Caixa Disponível Atual
+    // (mesma referência do fechamento); fechamentos novos usam o valor congelado.
+    // Fechamentos antigos e dias sem caixa mantêm inicial + movimento líquido.
+    const liveAvailable = Number(balance?.available_cash);
+    const finalCash = useSnapshot
+      ? (st?.historic_expected != null ? froz("final_cash", opening + dayNet) : opening + dayNet)
+      : (dailyCashRow?.status === "open" && balance && Number.isFinite(liveAvailable) ? liveAvailable : opening + dayNet);
     // Valor contado no fechamento (congelado).
     const counted = useSnapshot
       ? Number(st?.counted_cash ?? dailyCashRow.counted_closing_balance ?? 0)
@@ -519,9 +524,9 @@ export default function CaixaPage() {
   };
 
   /**
-   * Base do fechamento. Para o caixa do dia é o Caixa Disponível Atual; para um
-   * caixa de data antiga (com movimentos posteriores) é o saldo daquele dia.
-   * O saldo atual continua sendo exibido, apenas para conferência.
+   * Base do fechamento: sempre o Caixa Disponível Atual, já conciliado com o
+   * ledger pelo banco. A apuração histórica da data (abertura + movimentos da
+   * data) é apenas conferência e nunca substitui essa referência.
    */
   const loadClosingBasis = async (): Promise<{ base: number; current: number | null; historic: boolean } | null> => {
     try {
@@ -531,7 +536,7 @@ export default function CaixaPage() {
         if (!error && data) {
           const b: any = data;
           const historic = !!b.is_historic;
-          const base = Number(historic ? b.historic_expected : b.available_cash);
+          const base = Number(b.closing_reference ?? b.available_cash);
           const current = Number(b.available_cash);
           if (Number.isFinite(base)) {
             return {
@@ -590,7 +595,7 @@ export default function CaixaPage() {
     const differs = Math.abs(counted - netExpected) > 0.005;
 
     if (differs && closeNote.trim().length < 3) {
-      setCloseError("O valor contado difere do saldo apurado. Escreva uma observação explicando a diferença (mínimo de 3 caracteres).");
+      setCloseError("O valor contado difere do Caixa Disponível Atual. Escreva uma observação explicando a diferença (mínimo de 3 caracteres).");
       return;
     }
     setSubmitting(true);
@@ -1923,21 +1928,15 @@ export default function CaixaPage() {
                 <div className="flex justify-between"><span className="text-muted-foreground">Total geral de saídas</span><span className="text-destructive tabular-nums">-{formatCurrency(summary.totalOut)}</span></div>
               </div>
               <div className="pt-1 border-t space-y-0.5">
-                <div className="flex justify-between"><span className="text-muted-foreground">Caixa Disponível no Final do Dia</span><span className="tabular-nums">{formatCurrency(summary.finalCash)}</span></div>
+                <div className="flex justify-between"><span className="text-muted-foreground">Movimento líquido da data (conferência)</span><span className="tabular-nums">{formatCurrency(summary.dayNet)}</span></div>
                 <div className="flex justify-between items-center font-semibold">
-                  <span>{closingIsHistoric ? "Saldo deste dia para fechamento" : "Caixa disponível atual para fechamento"}</span>
+                  <span>Caixa disponível atual para fechamento</span>
                   <span className="text-base tabular-nums text-primary">{formatCurrency(closingAvailableCash ?? 0)}</span>
                 </div>
                 {closingIsHistoric && (
-                  <>
-                    <div className="flex justify-between">
-                      <span className="text-muted-foreground">Caixa disponível atual (apenas conferência)</span>
-                      <span className="tabular-nums">{formatCurrency(closingCurrentCash ?? 0)}</span>
-                    </div>
-                    <p className="text-[10px] text-muted-foreground">
-                      Este é um caixa de data antiga. O fechamento usa o saldo daquele dia; o saldo atual, que já inclui os dias seguintes, não é alterado.
-                    </p>
-                  </>
+                  <p className="text-[10px] text-muted-foreground">
+                    Este é um caixa de data antiga: o caixa atual já inclui lançamentos de datas seguintes. O fechamento confere o caixa atual e não altera nenhum saldo.
+                  </p>
                 )}
               </div>
             </div>
@@ -1955,9 +1954,7 @@ export default function CaixaPage() {
                       placeholder="0,00"
                     />
                     <p className="text-[10px] text-muted-foreground mt-1">
-                      {closingIsHistoric
-                        ? "Preenchido com o saldo apurado daquele dia. Ajuste somente se o valor real conferido for diferente."
-                        : "Preenchido com o Caixa Disponível Atual. Ajuste somente se o valor real conferido for diferente."}
+                      Preenchido com o Caixa Disponível Atual. Ajuste somente se o valor real conferido for diferente.
                     </p>
                   </div>
 
