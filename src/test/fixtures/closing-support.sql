@@ -101,3 +101,40 @@ BEGIN
 
   RETURN p_daily_cash_id;
 END $function$;
+
+-- Guarda real de caixa único aberto por empresa + trabalhador.
+CREATE OR REPLACE FUNCTION public.daily_cash_single_open_guard()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO 'public'
+AS $function$
+DECLARE v_other date;
+BEGIN
+  IF NEW.status <> 'open' THEN RETURN NEW; END IF;
+  IF NEW.admin_id IS NULL THEN RETURN NEW; END IF;
+  IF TG_OP = 'UPDATE'
+     AND OLD.status = 'open'
+     AND OLD.admin_id IS NOT DISTINCT FROM NEW.admin_id
+     AND OLD.worker_id IS NOT DISTINCT FROM NEW.worker_id THEN
+    RETURN NEW;
+  END IF;
+
+  PERFORM pg_advisory_xact_lock(
+    hashtextextended(NEW.admin_id::text || ':' || COALESCE(NEW.worker_id::text, '-'), 0)
+  );
+
+  SELECT dc.cash_date INTO v_other
+    FROM public.daily_cash dc
+   WHERE dc.status = 'open'
+     AND dc.id <> NEW.id
+     AND dc.admin_id = NEW.admin_id
+     AND dc.worker_id IS NOT DISTINCT FROM NEW.worker_id
+   ORDER BY dc.cash_date ASC
+   LIMIT 1;
+
+  IF v_other IS NOT NULL THEN
+    RAISE EXCEPTION 'Existe um caixa aberto em %. Finalize esse caixa antes de abrir outro.',
+      to_char(v_other, 'DD/MM/YYYY') USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $function$;

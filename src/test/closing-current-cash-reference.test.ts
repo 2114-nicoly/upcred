@@ -8,8 +8,8 @@ import { describe, it, expect } from "vitest";
  * conciliado com o ledger. A apuração histórica da data (abertura + movimentos
  * da data) fica gravada à parte e nunca bloqueia o fechamento.
  */
-const worker = "00000000-0000-0000-0000-000000000002";
-const admin = "00000000-0000-0000-0000-000000000003";
+export const worker = "00000000-0000-0000-0000-000000000002";
+export const admin = "00000000-0000-0000-0000-000000000003";
 const DAY = "2026-12-19";
 
 const DIR = resolve(process.cwd(), "drizzle/migrations");
@@ -21,7 +21,7 @@ const closingSql = process.env.CLOSING_SQL
 const ledgerFns = readFileSync("src/test/fixtures/renewal-cash-functions.sql", "utf8");
 const support = readFileSync("src/test/fixtures/closing-support.sql", "utf8");
 
-async function setup(opening = 900) {
+export async function setup(opening = 900) {
   const db = new PGlite();
   await db.exec(`
     CREATE SCHEMA auth;
@@ -67,10 +67,10 @@ async function setup(opening = 900) {
   return db;
 }
 
-const move = (db: PGlite, date: string, amount: number, extra = "") =>
+export const move = (db: PGlite, date: string, amount: number, extra = "") =>
   db.exec(`INSERT INTO cash_movements(type,amount,cash_date,worker_id,admin_id${extra ? ",id,reversed_at,reversal_movement_id,reverses_movement_id" : ""})
     VALUES('${amount >= 0 ? "recebimento_normal" : "saida_manual"}',${amount},'${date}','${worker}','${admin}'${extra})`);
-const available = async (db: PGlite) =>
+export const available = async (db: PGlite) =>
   Number((await db.query<{ a: string }>(`SELECT available_cash a FROM cash_balance`)).rows[0].a);
 const cashId = async (db: PGlite) =>
   (await db.query<{ id: string }>(`SELECT id FROM daily_cash WHERE cash_date='${DAY}'`)).rows[0].id;
